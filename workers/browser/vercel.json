@@ -1,0 +1,9 @@
+{
+  "framework": null,
+  "installCommand": "npm ci --ignore-scripts --no-audit --no-fund",
+  "functions": {
+    "api/qa.mjs": {
+      "maxDuration": 120
+    }
+  }
+}
