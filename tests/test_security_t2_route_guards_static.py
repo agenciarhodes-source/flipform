@@ -86,6 +86,7 @@ GUARDED = {
     # no customer input or database/R2 access; independent token remains server-only.
     "diagnostics/flip-pdf/route.ts": "stagingPdfDiagnosticAllowed(process.env,req.nextUrl.hostname)",
     "diagnostics/flip-pdf-r2/route.ts": "stagingPdfR2DiagnosticAllowed(process.env,req.nextUrl.hostname)",
+    "diagnostics/flip-browser/route.ts": "stagingBrowserQaAllowed(process.env,req.nextUrl.hostname)",
     # PR01 Phase 1: always 404 when OFF; 503 when no M2M repository exists.
     "v1/status/route.ts": "apiV1Enabled(process.env)",
     # M2M route: bearer identity, tenant entitlement and distributed quota on every GET.
