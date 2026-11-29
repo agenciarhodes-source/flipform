@@ -72,6 +72,9 @@ jobs:
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium
 
+      - name: Flip Browser synthetic login (no external network or credentials)
+        run: node workers/browser/synthetic-smoke.mjs --ci-fixture
+
       - name: Build app
         run: npm run build
 
