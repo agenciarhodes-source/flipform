@@ -1,7 +1,7 @@
 import {NextRequest,NextResponse} from 'next/server';
 import {stagingBrowserQaAllowed} from '@/lib/gojus/browser-qa-policy';
 import {trustedPdfHeaders} from '@/lib/gojus/worker-transport';
-import {parseQaTicket} from '@/workers/browser/qa-policy.mjs';
+import {parseQaTicketDetailed} from '@/workers/browser/qa-policy.mjs';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 export const maxDuration=120;
@@ -30,10 +30,17 @@ async function readTicket(req:NextRequest):Promise<string|null>{
 }
 
 export async function POST(req:NextRequest){
-  if(!stagingBrowserQaAllowed(process.env,req.nextUrl.hostname)||req.nextUrl.search||req.headers.get('origin')!=='https://'+req.nextUrl.hostname)return json({error:'not_found'},404);
+  if(!stagingBrowserQaAllowed(process.env,req.nextUrl.hostname))return json({error:'not_found'},404);
+  // Only protected staging may log fixed classifications, never request data or secrets.
+  if(req.nextUrl.search){console.info('flip_browser_qa_rejected:query');return json({error:'not_found'},404);}
+  if(req.headers.get('origin')!=='https://'+req.nextUrl.hostname){console.info('flip_browser_qa_rejected:origin');return json({error:'not_found'},404);}
   const ticket=await readTicket(req);
-  const claim=parseQaTicket(ticket,process.env.FLIP_BROWSER_QA_OPERATOR_KEY,req.nextUrl.hostname);
-  if(!claim)return json({error:'not_found'},404);
+  const {claim,reason}=parseQaTicketDetailed(ticket,process.env.FLIP_BROWSER_QA_OPERATOR_KEY,req.nextUrl.hostname);
+  if(!claim){
+    console.info('flip_browser_qa_rejected',reason);
+    return json({error:'not_found'},404);
+  }
+  console.info('flip_browser_qa_ticket_accepted');
   const transport=trustedPdfHeaders({workerToken:process.env.FLIP_BROWSER_QA_TOKEN||'',oidcToken:req.headers.get('x-vercel-oidc-token'),vercelRuntime:process.env.VERCEL==='1'});
   if(!transport)return json({ok:false,step:'config'},503);
   // No in-memory replay fallback. The worker claims the run by atomic named Sandbox.create.

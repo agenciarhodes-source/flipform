@@ -13,18 +13,27 @@ export function validOperatorKey(key,workerToken){
 
 // Operator signs offline; neither the key nor the ticket belongs in the URL.
 // Bind to the exact immutable FlipForm deployment so a previous build cannot use a new ticket.
-export function parseQaTicket(ticket,key,hostname,now=Date.now()){
-  if(typeof ticket!=='string'||ticket.length>160||!validOperatorKey(key,undefined)||
-    !/^flipform-staging-[a-z0-9]+-agenciarhodes-2076s-projects\.vercel\.app$/.test(hostname))return null;
+export function parseQaTicketDetailed(ticket,key,hostname,now=Date.now()){
+  if(!validOperatorKey(key,undefined)||
+    !/^flipform-staging-[a-z0-9]+-agenciarhodes-2076s-projects\.vercel\.app$/.test(hostname))return {claim:null,reason:'config'};
+  if(typeof ticket!=='string'||ticket.length>160)return {claim:null,reason:'body'};
   const parts=/^v1\.([a-f0-9]{32})\.([0-9]{13})\.([0-9]{13})\.([a-f0-9]{64})$/.exec(ticket);
-  if(!parts)return null;
+  if(!parts)return {claim:null,reason:'format'};
   const [,runId,issued,expires,signature]=parts;
   const issuedAtMs=Number(issued),expiresAtMs=Number(expires);
-  if(!validQaWindow(issuedAtMs,expiresAtMs,now))return null;
+  if(!validQaWindow(issuedAtMs,expiresAtMs,now)){
+    if(Number.isSafeInteger(now)&&issuedAtMs>now)return {claim:null,reason:'future'};
+    if(Number.isSafeInteger(now)&&expiresAtMs<=now)return {claim:null,reason:'expired'};
+    return {claim:null,reason:'window'};
+  }
   const message=['flip-browser-qa:v1',hostname,runId,issued,expires].join('\n');
   const expected=createHmac('sha256',Buffer.from(key,'hex')).update(message,'utf8').digest();
-  if(!timingSafeEqual(expected,Buffer.from(signature,'hex')))return null;
-  return {runId,issuedAtMs,expiresAtMs};
+  if(!timingSafeEqual(expected,Buffer.from(signature,'hex')))return {claim:null,reason:'signature'};
+  return {claim:{runId,issuedAtMs,expiresAtMs},reason:'accepted'};
+}
+
+export function parseQaTicket(ticket,key,hostname,now=Date.now()){
+  return parseQaTicketDetailed(ticket,key,hostname,now).claim;
 }
 
 export function qaConfig(env){
