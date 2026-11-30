@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
-import {qaConfig,authorized,acceptedResult,parseQaTicket,validOperatorKey,validQaWindow} from '../workers/browser/qa-policy.mjs';
+import {qaConfig,authorized,acceptedResult,parseQaTicket,parseQaTicketDetailed,validOperatorKey,validQaWindow} from '../workers/browser/qa-policy.mjs';
 const now=1700000000000;
 const env={VERCEL:'1',VERCEL_ENV:'production',VERCEL_URL:'flip-browser-staging-abc-agenciarhodes-2076s-projects.vercel.app',FLIP_BROWSER_QA_ENABLED:'1',FLIP_BROWSER_QA_SNAPSHOT_ID:'snap_abc',FLIP_BROWSER_QA_TOKEN:'t'.repeat(40)};
 const key='a'.repeat(64);
@@ -44,4 +44,21 @@ test('result requires all acceptance signals',()=>{
  assert.equal(acceptedResult(r),true);
  assert.equal(acceptedResult({...r,chromiumSandbox:false}),false);
  assert.equal(acceptedResult({...r,elapsedMs:30001}),false);
+});
+
+test('internal rejection classifications never return input or credentials',()=>{
+  for(const [ticket,secret,hostname,clock,reason] of [
+    [null,key,host,now,'body'],
+    ['fixture-invalid-ticket',key,host,now,'format'],
+    [sign(),key,host,claim.expiresAtMs,'expired'],
+    [sign({issued:now+1}),key,host,now,'future'],
+    [sign({issued:now-600000,expires:now+1}),key,host,now,'window'],
+    [sign(),'c'.repeat(64),host,now,'signature'],
+    [sign(),key,host.replace('-abc-','-def-'),now,'signature'],
+    [sign(),'bad',host,now,'config'],
+  ]){
+    assert.deepEqual(parseQaTicketDetailed(ticket,secret,hostname,clock),{claim:null,reason});
+    assert.equal(parseQaTicket(ticket,secret,hostname,clock),null);
+  }
+  assert.deepEqual(parseQaTicketDetailed(sign(),key,host,now),{claim,reason:'accepted'});
 });
