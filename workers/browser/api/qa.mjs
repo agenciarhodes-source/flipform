@@ -9,8 +9,8 @@ export default async function handler(req,res){
   if(req.method!=='POST'||!config||req.headers['content-type']!=='application/json'||!authorized(config,req.headers.authorization,req.body))return reply(404,{error:'not_found'});
   let sandbox;let result;let stopped=false;let step='create';
   try{
-    // Never use getOrCreate/resume; a reused run ID must collide, not restart.
-    sandbox=await Sandbox.create({name:'flip-browser-qa-'+config.id,source:{type:'snapshot',snapshotId:config.snapshot},region:'gru1',resources:{vcpus:1},timeout:60000,persistent:false,ports:[],networkPolicy:'deny-all'});
+    // Atomic named creation is the replay barrier. Never getOrCreate/resume or delete the name while a ticket can be valid.
+    sandbox=await Sandbox.create({name:'flip-browser-qa-'+req.body.runId,source:{type:'snapshot',snapshotId:config.snapshot},region:'gru1',resources:{vcpus:1},timeout:60000,persistent:false,ports:[],networkPolicy:'deny-all'});
     step='fixture';
     const cmd=await sandbox.runCommand({cmd:'node',args:['synthetic-smoke.mjs','--isolated-fixture'],cwd:'/tmp/flip-browser-qa'});
     if(cmd.exitCode!==0)throw Error('fixture');
