@@ -29,3 +29,14 @@ def test_gojus_vault_and_worker_fail_closed():
     assert "getByRole('button',{name:'Pré-cadastrar cliente',exact:true})" in worker
     assert "submit.click()" in worker and "storageState" not in worker
     assert "providerId: { not: 'gojus_browser' }" in read("lib/universal-connectors/registry.ts")
+
+def test_gojus_real_login_staging_and_chromium_guards():
+    vault=read('lib/gojus/login-vault.ts')
+    worker=read('workers/gojus/login-worker.mjs')
+    assert "process.env.VERCEL_ENV==='production'" in vault
+    assert 'flipform-staging-' in vault and "process.env.FLIP_BROWSER_QA_ENABLED==='0'" in vault
+    assert vault.count('!stagingLoginAllowed()') == 2
+    assert 'chromiumSandbox:true' in worker
+    assert "env.GOJUS_LOGIN_TEST_ENABLED!=='1'" in worker
+    assert "env.FLIP_BROWSER_QA_ENABLED!=='0'" in worker
+    assert "typeof context.routeWebSocket!=='function'" in worker
