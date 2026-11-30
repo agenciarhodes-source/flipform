@@ -20,45 +20,67 @@ import { tenantHasFeature } from '@/lib/billing/tenant-features';
 import { tenantPlanSlug } from '@/lib/session-access';
 import { isInboxOnlyPlan } from '@/lib/billing/inbox-plan-rules';
 
+import Link from 'next/link';
+import { ArrowLeft, Code2 } from 'lucide-react';
+import { visibleApps } from '@/lib/integration-catalog/presentation';
+import { CatalogAppIcon } from './catalog-app-icon';
 export const dynamic = 'force-dynamic';
-export default async function IntegrationsPage() {
+type Search = Record<string, string | string[] | undefined>;
+export default async function IntegrationsPage({searchParams}: {searchParams: Promise<Search>}) {
   const session = await getVerifiedSession();
   if (!session) redirect('/login');
   if (!can(session.role, 'INTEGRATIONS_VIEW')) redirect('/dashboard');
+  const params = await searchParams;
   const [status,catalog,planSlug] = await Promise.all([readCatalogConnectionCounts(),readGlobalCatalog(),tenantPlanSlug(session.tenantId)]);
-  // Plano Inbox: only WhatsApp numbers and templates.
-  if (session.globalRole !== 'platform_admin' && isInboxOnlyPlan(planSlug)) {
-    return <div className="p-6 space-y-6 max-w-7xl">
-      <div><h1 className="text-3xl font-bold">Integrações e API</h1><p className="text-sm text-muted-foreground mt-1">Conecte os números de WhatsApp da empresa e gerencie os modelos de mensagem.</p></div>
-      <ConnectionCatalog apps={catalog.apps} catalogAvailable={catalog.available} planSlug={planSlug} universal={false} sandbox={false} api={false} inboxOnly status={{whatsapp:status.whatsapp,instagram:null,meta:null}} />
-      <div id="whatsapp-connection" className="scroll-mt-24 space-y-4">
-        <WhatsAppEmbeddedSignupCard />
-        <WhatsAppNumbersCard />
-      </div>
-      <div id="whatsapp-templates" className="scroll-mt-24"><WhatsAppTemplatesCard /></div>
-    </div>;
+  const inboxOnly = session.globalRole !== 'platform_admin' && isInboxOnlyPlan(planSlug);
+  const access = inboxOnly ? {universal:false,api:false} : await getWorkspace360Access(session);
+  const sandbox = !inboxOnly && session.role === 'developer' && sandboxAvailable(session.tenantId);
+  const gojus = !inboxOnly && session.role === 'developer' && await tenantHasFeature(session.tenantId, 'gojus_robot');
+  const entries = visibleApps(catalog.apps,planSlug,access.universal,inboxOnly);
+  if (params.app === undefined) {
+    const provider = typeof params.meta === 'string' ? 'meta' : typeof params.instagram === 'string' ? 'instagram' : null;
+    if (provider) {
+      const query = new URLSearchParams({app:provider === 'meta' ? 'meta-ads' : 'instagram'});
+      for (const key of [provider,'stage','code']) {
+        const value = params[key];
+        if (typeof value === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(value)) query.set(key,value);
+      }
+      redirect('/integrations?' + query.toString());
+    }
   }
-  const access = await getWorkspace360Access(session);
-  const sandbox = session.role === 'developer' && sandboxAvailable(session.tenantId);
-  return <>
-    <section className="p-6 max-w-7xl space-y-4">
-      <h1 className="text-3xl font-bold">Integrações e API</h1>
-      <p className="text-sm text-muted-foreground">Central de aplicativos, conexões e credenciais da empresa. Catálogo visual compartilhado pela plataforma; cada autorização é individual por empresa.</p>
-      <ConnectionCatalog apps={catalog.apps} catalogAvailable={catalog.available} planSlug={planSlug} universal={access.universal} sandbox={sandbox} api={access.api} status={status} />
-    </section>
-    {access.api && <div className="px-6 max-w-7xl"><NativeApiPanel session={session} /></div>}
-    <ClientConnectionOnboarding />
-    <IntegrationsClient />
-    {session.role === 'developer' && await tenantHasFeature(session.tenantId, 'gojus_robot') && <GoJusIntegrationCard />}
-    {session.role === 'developer' && sandboxAvailable(session.tenantId) && <UniversalSandboxCard />}
-    <div id="google-funnel" className="scroll-mt-24">
-      <GoogleFunnelCard />
-    </div>
-    <div id="whatsapp-connection" className="scroll-mt-24">
-      <WhatsAppEmbeddedSignupCard />
-      <WhatsAppNumbersCard />
-    </div>
-    <div id="whatsapp-templates" className="scroll-mt-24"><WhatsAppTemplatesCard /></div>
-    <div id="instagram-connection" className="scroll-mt-24"><InstagramBusinessLoginCard /></div>
-  </>;
+  const selected = typeof params.app === 'string' ? params.app : null;
+  const app = entries.find(item=>item.id===selected);
+  const nativeApi = selected === 'flipform-api' && access.api && session.role === 'developer';
+  if (params.app !== undefined && !app && !nativeApi) redirect('/integrations');
+  if (!selected) return <section className="p-6 max-w-7xl space-y-4">
+    <h1 className="text-3xl font-bold">Integrações e API</h1>
+    <p className="text-sm text-muted-foreground">Central de aplicativos, conexões e credenciais da empresa. Catálogo visual compartilhado pela plataforma; cada autorização é individual por empresa.</p>
+    <ConnectionCatalog apps={catalog.apps} catalogAvailable={catalog.available} planSlug={planSlug} universal={access.universal} sandbox={sandbox} api={access.api} inboxOnly={inboxOnly} gojus={gojus} status={status} />
+  </section>;
+  const configured = nativeApi || ['whatsapp','instagram','google-ads','meta-ads'].includes(selected) || (selected==='gojus' && gojus) || (selected==='asaas' && sandbox);
+  return <div className="max-w-7xl space-y-4 pb-6">
+    <header className="px-6 pt-6 space-y-4">
+      <Link href="/integrations" className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="h-4 w-4" aria-hidden="true"/>Todos os aplicativos</Link>
+      <div className="flex items-center gap-3">
+        {app ? <CatalogAppIcon app={app}/> : <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-100 text-blue-800"><Code2 className="h-7 w-7"/></span>}
+        <div><h1 className="text-2xl font-bold">{app?.label || 'API do FlipForm'}</h1><p className="text-sm text-muted-foreground">{app?.description || 'Tokens, escopos e acesso de sistemas externos'}</p></div>
+      </div>
+    </header>
+    {selected==='whatsapp' && <>
+      {!inboxOnly && <ClientConnectionOnboarding />}
+      <div id="whatsapp-connection" className="scroll-mt-24 space-y-4"><WhatsAppEmbeddedSignupCard /><WhatsAppNumbersCard /></div>
+      <div id="whatsapp-templates" className="scroll-mt-24"><WhatsAppTemplatesCard /></div>
+      {!inboxOnly && <IntegrationsClient key="whatsapp" scope="whatsapp" />}
+    </>}
+    {selected==='instagram' && <div id="instagram-connection"><InstagramBusinessLoginCard /></div>}
+    {selected==='meta-ads' && <IntegrationsClient key="meta" scope="meta" />}
+    {selected==='google-ads' && <><IntegrationsClient key="google" scope="google" /><GoogleFunnelCard /></>}
+    {selected==='gojus' && gojus && <GoJusIntegrationCard />}
+    {selected==='asaas' && sandbox && <UniversalSandboxCard />}
+    {nativeApi && access.api && <div className="px-6"><NativeApiPanel session={session} /></div>}
+    {!configured && <section className="mx-6 rounded-xl border bg-card p-5 space-y-2">
+      <h2 className="font-semibold">Em preparação</h2>
+      <p className="text-sm text-muted-foreground">{selected==='gojus' ? 'A configuração GoJus requer autorização específica da empresa e perfil Desenvolvedor. Acesso por navegador; nenhuma credencial deve ser informada sem autorização.' : 'Conector ainda não homologado. Esta página organiza o aplicativo; não permite autorizações, sincronização nem envio de dados.'}</p>
+    </section>}
+  </div>;
 }

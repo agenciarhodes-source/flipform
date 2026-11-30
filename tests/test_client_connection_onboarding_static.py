@@ -11,7 +11,8 @@ def test_integrations_page_surfaces_guided_whatsapp_onboarding_before_technical_
     page = read('app/(app)/integrations/page.tsx')
 
     assert 'ClientConnectionOnboarding' in page
-    assert page.index('<ClientConnectionOnboarding />') < page.index('<IntegrationsClient />')
+    assert page.index('<ClientConnectionOnboarding />') < page.index('scope="whatsapp"')
+    assert "selected==='whatsapp'" in page
     assert 'id="whatsapp-connection"' in page
     # Instagram is back (Atendimento Instagram): its card comes after the WhatsApp sections.
     assert 'id="instagram-connection"' in page

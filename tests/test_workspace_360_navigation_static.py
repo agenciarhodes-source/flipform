@@ -14,7 +14,7 @@ def test_pages_and_menu_share_verified_policy():
 def test_api_stays_behind_existing_entitlement():
     old_page=read("app/(app)/developer-api/page.tsx")
     assert 'getVerifiedSession()' in old_page
-    assert "redirect('/integrations#flipform-api')" in old_page
+    assert "redirect('/integrations?app=flipform-api')" in old_page
     page=read("app/(app)/integrations/native-api-panel.tsx")
     assert 'apiV1PilotTenantAllowed(session.tenantId' in page
     assert 'mayManageApiV1Credentials' in page

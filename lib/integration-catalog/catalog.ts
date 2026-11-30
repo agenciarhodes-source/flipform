@@ -9,7 +9,7 @@ export const CONNECTION_CATALOG: readonly CatalogApp[] = [
   {id:'google-business',label:'Google Meu Negócio',glyph:'GB',tone:'blue',description:'Perfil da Empresa no Google',premiumOnly:true},
   {id:'meta-ads',label:'Meta Ads',glyph:'M',tone:'blue',description:'Conta Meta, Pixel e eventos; gestão Ads pendente',anchor:'meta-google-settings'},
   {id:'chatgpt-ads',label:'ChatGPT Ads',glyph:'AI',tone:'dark',description:'Relatórios de publicidade',premiumOnly:true},
-  {id:'gojus',label:'GoJus',glyph:'GJ',tone:'violet',description:'Gestão jurídica; conexão por API a validar',premiumOnly:true},
+  {id:'gojus',label:'GoJus',glyph:'GJ',tone:'violet',description:'Gestão jurídica; integração por navegador',premiumOnly:true},
   {id:'crm',label:'CRM externo',glyph:'CRM',tone:'violet',description:'Clientes e oportunidades',premiumOnly:true},
   {id:'agenda',label:'Agenda',glyph:'AG',tone:'blue',description:'Calendários e compromissos',premiumOnly:true},
   {id:'erp',label:'ERP e Financeiro',glyph:'ERP',tone:'green',description:'Pedidos, estoque e financeiro',premiumOnly:true},

@@ -3,11 +3,12 @@ ROOT=Path(__file__).resolve().parents[1]
 def read(p):return (ROOT/p).read_text(encoding="utf-8")
 def test_gojus_card_is_developer_only_and_tenant_gated():
     page=read("app/(app)/integrations/page.tsx")
-    assert "session.role === 'developer' && await tenantHasFeature(session.tenantId, 'gojus_robot') && <GoJusIntegrationCard />" in page
+    assert "session.role === 'developer' && await tenantHasFeature(session.tenantId, 'gojus_robot')" in page
+    assert "selected==='gojus' && gojus && <GoJusIntegrationCard />" in page
     assert "if (!can(session.role, 'INTEGRATIONS_VIEW'))" in page
 def test_gojus_card_only_sends_credentials_to_protected_internal_route():
     card=read("app/(app)/integrations/gojus-integration-card.tsx")
-    assert "DialogTrigger" in card and "DialogContent" in card
+    assert 'Configuração GoJus' in card and 'DialogTrigger' not in card
     assert "<fieldset disabled={!status?.available||busy}" in card
     assert "fetch('/api/integrations/gojus'" in card
     assert "localStorage" not in card and "sessionStorage" not in card
