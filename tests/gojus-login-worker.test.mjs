@@ -17,3 +17,10 @@ test('success requires exact verified landing and both visible landmarks',()=>{
   assert.equal(verifiedLanding(success,success,true,false,false),false);
   assert.equal(verifiedLanding(success,success,true,true,true),false);
 });
+
+test('login worker fails closed if runtime gates are absent or QA is active',async()=>{
+  const base={GOJUS_LOGIN_URL:url,GOJUS_LOGIN_SUCCESS_URL:success,GOJUS_LOGIN_EGRESS_VERIFIED:'1'};
+  for(const patch of [{FLIP_BROWSER_QA_ENABLED:'0'},{GOJUS_LOGIN_TEST_ENABLED:'1'},{GOJUS_LOGIN_TEST_ENABLED:'1',FLIP_BROWSER_QA_ENABLED:'1'},{GOJUS_LOGIN_TEST_ENABLED:'1',FLIP_BROWSER_QA_ENABLED:'0',GOJUS_LOGIN_EGRESS_VERIFIED:'0'}]){
+    assert.equal(await testLogin(input,{...base,...patch}),'unavailable');
+  }
+});
