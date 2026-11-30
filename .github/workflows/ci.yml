@@ -130,7 +130,7 @@ jobs:
         run: python -m pip install --disable-pip-version-check pytest -r workers/gojus/requirements.txt
 
       - name: GoJus login worker offline tests
-        run: node --test tests/gojus-login-worker.test.mjs tests/flip-browser-qa.test.mjs
+        run: node --test tests/gojus-login-worker.test.mjs tests/flip-browser-qa.test.mjs tests/gojus-login-pilot.test.mjs
 
       - name: Run Python test suite
         run: python -m pytest tests -q

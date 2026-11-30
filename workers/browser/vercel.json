@@ -4,6 +4,9 @@
   "functions": {
     "api/qa.mjs": {
       "maxDuration": 120
+    },
+    "api/login-pilot.mjs": {
+      "maxDuration": 90
     }
   }
 }

@@ -1,0 +1,27 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {pilotConfig,signPilotClaim,validPilotClaim,PILOT_TIMEOUT_MS} from '../workers/browser/pilot-policy.mjs';
+
+const env={VERCEL:'1',VERCEL_ENV:'production',VERCEL_URL:'flip-browser-staging-test-agenciarhodes-2076s-projects.vercel.app',GOJUS_PILOT_FIXTURE_ENABLED:'1',FLIP_BROWSER_QA_ENABLED:'0',GOJUS_LOGIN_CONFIG_ENABLED:'0',GOJUS_LOGIN_TEST_ENABLED:'0',GOJUS_PILOT_SNAPSHOT_ID:'snap_fixture',GOJUS_PILOT_WORKER_TOKEN:'t'.repeat(40),GOJUS_PILOT_CLAIM_KEY:'a'.repeat(64)};
+const now=1700000000000;
+const claim={runId:'b'.repeat(32),issuedAtMs:now-1000,expiresAtMs:now+1000};
+const signed={...claim,signature:signPilotClaim(claim,env.GOJUS_PILOT_CLAIM_KEY)};
+const auth='Bearer '+env.GOJUS_PILOT_WORKER_TOKEN;
+
+test('pilot requires isolated staging, explicit OFF gates and independent secrets',()=>{
+ assert.ok(pilotConfig(env));
+ for(const patch of [{VERCEL_ENV:'preview'},{VERCEL_URL:'flip-browser.vercel.app'},{GOJUS_PILOT_FIXTURE_ENABLED:'0'},{FLIP_BROWSER_QA_ENABLED:'1'},{GOJUS_LOGIN_CONFIG_ENABLED:'1'},{GOJUS_LOGIN_TEST_ENABLED:'1'},{GOJUS_LOGIN_TEST_ENABLED:undefined},{GOJUS_PILOT_SNAPSHOT_ID:'bad'},{GOJUS_PILOT_CLAIM_KEY:''},{GOJUS_PILOT_WORKER_TOKEN:env.GOJUS_PILOT_CLAIM_KEY}]){
+   assert.equal(pilotConfig({...env,...patch}),null);
+ }
+ assert.equal(PILOT_TIMEOUT_MS,60000);
+});
+test('pilot rejects forged, expired, future, oversize or credential-bearing claims',()=>{
+ const cfg=pilotConfig(env);
+ assert.equal(validPilotClaim(cfg,auth,signed,now),true);
+ assert.equal(validPilotClaim(cfg,'Bearer bad',signed,now),false);
+ for(const patch of [{signature:'c'.repeat(64)},{expiresAtMs:now},{issuedAtMs:now+1},{expiresAtMs:now+30000},{runId:'c'.repeat(32)},{email:'fixture@example.invalid'},{password:'synthetic'},{url:'https://example.invalid'},{command:'node'}]){
+   assert.equal(validPilotClaim(cfg,auth,{...signed,...patch},now),false);
+ }
+ const tooLong={...claim,expiresAtMs:now+30000};
+ assert.equal(validPilotClaim(cfg,auth,{...tooLong,signature:signPilotClaim(tooLong,env.GOJUS_PILOT_CLAIM_KEY)},now),false);
+});
