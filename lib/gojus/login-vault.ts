@@ -6,6 +6,8 @@ import {tenantHasFeature} from '@/lib/billing/tenant-features';
 import {currentVaultKey,sealCredential,openCredential} from '@/lib/universal-connectors/vault';
 import {GOJUS_PROVIDER,GOJUS_AUTH_METHOD,exactHttpsUrl,validatedLogin,LOGIN_RESULTS,type GoJusLogin,type LoginResult} from './login-rules';
 
+import {admitGoJusLogin,gojusAdmissionOpen} from './login-admission';
+
 type Actor={tenantId:string;userId:string;role:string};
 const serializable={isolationLevel:Prisma.TransactionIsolationLevel.Serializable} as const;
 function stagingLoginAllowed(){
@@ -48,7 +50,7 @@ export async function gojusLoginStatus(actor:Actor){
     const last=await prisma.universalConnectionAudit.findFirst({where:{tenantId:actor.tenantId,connectionId:row.id,action:{in:LOGIN_RESULTS.map(r=>prefix+r+suffix)}},orderBy:[{createdAt:'desc'},{id:'desc'}],select:{action:true,createdAt:true}});
     if(last){status=last.action.slice(prefix.length,-suffix.length) as LoginResult;testedAt=last.createdAt.toISOString();}
   }
-  return {available:!!cfg,testAvailable:!!cfg&&!!worker(),url:cfg?.url||'',saved:!!credential,status,testedAt};
+  return {available:!!cfg,testAvailable:!!cfg&&!!worker()&&await gojusAdmissionOpen(),url:cfg?.url||'',saved:!!credential,status,testedAt};
 }
 export async function saveGoJusLogin(actor:Actor,input:unknown){
   await assertAccess(actor);
@@ -79,11 +81,15 @@ export async function testGoJusLogin(actor:Actor):Promise<LoginResult>{
   await assertAccess(actor);
   const cfg=config();const w=worker();const row=await current(actor);
   if(!cfg||!w||!row?.credential)throw new Error('Unavailable');
+  if(!await admitGoJusLogin(actor.tenantId))throw new Error('Unavailable');
+  await assertAccess(actor);
+  if(!await gojusAdmissionOpen())throw new Error('Unavailable');
   const envelope=row.credential;
   const login=validatedLogin(JSON.parse(openCredential(envelope,binding(actor,row.id),currentVaultKey())),cfg.url);
   if(!login)throw new Error('Unavailable');
   let result:LoginResult='unavailable';
   try{
+    if(!await gojusAdmissionOpen())throw new Error('Unavailable');
     const res=await fetch(w.url,{method:'POST',headers:{'Authorization':'Bearer '+w.token,'Content-Type':'application/json'},body:JSON.stringify(login satisfies GoJusLogin),redirect:'error',cache:'no-store',signal:AbortSignal.timeout(50_000)});
     // Only the small fixed status response is accepted; never forward worker text.
     if(res.ok&&res.headers.get('content-type')==='application/json'&&Number(res.headers.get('content-length'))>0&&Number(res.headers.get('content-length'))<=128){
