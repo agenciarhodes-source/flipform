@@ -241,7 +241,7 @@ export function IntegrationsClient({scope}:{scope:SettingsScope|'whatsapp'}) {
   }
 
   if(loading) return <div className="mx-6 rounded-lg border bg-card p-4 text-sm text-muted-foreground">Carregando integrações...</div>;
-  if(loadError) return <div className="mx-6 rounded-lg border bg-card p-4 text-sm">Configuração indisponível. <button type="button" className="underline" onClick={load}>Tentar novamente</button></div>;
+  if(loadError) return <div className="mx-6 rounded-lg border bg-card p-4 text-sm">Configuração indisponível. <button type="button" className={buttonVariants({variant:'outline',size:'sm',className:'ml-2'})} onClick={load}>Tentar novamente</button></div>;
   return <div className="px-6 space-y-6 max-w-7xl">
     {scope==='meta' && <div className="rounded-xl border bg-white p-5 space-y-4 shadow-sm">
         <div><h2 className="font-semibold text-lg">Meta</h2><p className="text-sm text-muted-foreground">Integração universal do FlipForm</p></div>
