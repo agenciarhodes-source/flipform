@@ -75,6 +75,9 @@ jobs:
       - name: Flip Browser synthetic login (no external network or credentials)
         run: node workers/browser/synthetic-smoke.mjs --ci-fixture
 
+      - name: Flip Browser QA form Origin regression (local synthetic fixture)
+        run: node tests/flip-browser-form-origin.mjs
+
       - name: Build app
         run: npm run build
 

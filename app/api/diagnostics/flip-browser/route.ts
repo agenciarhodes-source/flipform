@@ -12,7 +12,9 @@ const form='<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta 
 export async function GET(req:NextRequest){
   if(!stagingBrowserQaAllowed(process.env,req.nextUrl.hostname)||req.nextUrl.search)return json({error:'not_found'},404);
   // GET only displays a fixed form; crawlers and link previews cannot start a VM.
-  return new NextResponse(form,{headers:{...headers,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"}});
+  // A same-origin HTML form must preserve Origin on POST. no-referrer makes Chromium send null.
+  // Only this static document uses same-origin; JSON stays no-referrer, no ticket ever enters the URL.
+  return new NextResponse(form,{headers:{...headers,'Referrer-Policy':'same-origin','Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"}});
 }
 
 async function readTicket(req:NextRequest):Promise<string|null>{

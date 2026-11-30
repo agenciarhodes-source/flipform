@@ -27,3 +27,13 @@ def test_worker_claims_named_vm_and_never_resumes():
     assert "await sandbox.stop()" in worker
     assert "validQaWindow(body.issuedAtMs,body.expiresAtMs,now)" in policy
     assert "timingSafeEqual" in policy
+
+def test_html_form_preserves_origin_without_external_referrer():
+    route = (ROOT / "app/api/diagnostics/flip-browser/route.ts").read_text()
+    get_handler = route.split("export async function GET", 1)[1].split("async function readTicket", 1)[0]
+    post = route.split("export async function POST", 1)[1]
+    assert "'Referrer-Policy':'no-referrer'" in route.split("const form=", 1)[0]
+    assert "'Referrer-Policy':'same-origin'" in get_handler
+    assert "req.headers.get('origin')!=='https://'+req.nextUrl.hostname" in post
+    assert "form-action 'self'" in get_handler
+    assert post.index("req.headers.get('origin')") < post.index("parseQaTicket") < post.index("await fetch(")
