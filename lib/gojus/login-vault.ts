@@ -8,14 +8,17 @@ import {GOJUS_PROVIDER,GOJUS_AUTH_METHOD,exactHttpsUrl,validatedLogin,LOGIN_RESU
 
 type Actor={tenantId:string;userId:string;role:string};
 const serializable={isolationLevel:Prisma.TransactionIsolationLevel.Serializable} as const;
+function stagingLoginAllowed(){
+  return process.env.VERCEL==='1'&&process.env.VERCEL_ENV==='production'&&/^flipform-staging-[a-z0-9]+-agenciarhodes-2076s-projects\.vercel\.app$/.test(process.env.VERCEL_URL||'')&&process.env.FLIP_BROWSER_QA_ENABLED==='0';
+}
 function config(){
-  if(process.env.GOJUS_LOGIN_CONFIG_ENABLED!=='1')return null;
+  if(!stagingLoginAllowed()||process.env.GOJUS_LOGIN_CONFIG_ENABLED!=='1')return null;
   const url=exactHttpsUrl(process.env.GOJUS_LOGIN_URL);
   if(!url)return null;
   try{currentVaultKey();return {url};}catch{return null;}
 }
 function worker(){
-  if(process.env.GOJUS_LOGIN_TEST_ENABLED!=='1')return null;
+  if(!stagingLoginAllowed()||process.env.GOJUS_LOGIN_TEST_ENABLED!=='1')return null;
   const url=exactHttpsUrl(process.env.GOJUS_LOGIN_WORKER_URL);
   const token=process.env.GOJUS_LOGIN_WORKER_TOKEN||'';
   return url&&new URL(url).pathname==='/v1/login-test'&&token.length>=32?{url,token}:null;
