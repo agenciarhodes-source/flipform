@@ -40,3 +40,16 @@ def test_gojus_real_login_staging_and_chromium_guards():
     assert "env.GOJUS_LOGIN_TEST_ENABLED!=='1'" in worker
     assert "env.FLIP_BROWSER_QA_ENABLED!=='0'" in worker
     assert "typeof context.routeWebSocket!=='function'" in worker
+
+def test_gojus_pilot_dispatch_requires_access_and_admission():
+    route=read('app/api/integrations/gojus/pilot/route.ts')
+    assert "withPermission('INTEGRATIONS_EDIT'" in route
+    assert "session.role!=='developer'" in route and "'gojus_robot'" in route
+    assert 'req.body!==null' in route and 'req.nextUrl.origin' in route
+    assert "req.headers.get('x-vercel-oidc-token')" in route
+    assert route.index('await admitGoJusLogin(session.tenantId)') < route.index('issuePilotClaim(config.key)') < route.index('await fetch(workerUrl')
+    assert 'await gojusAdmissionOpen()' in route
+    assert 'https://flip-browser-staging.vercel.app/api/login-pilot' in route
+    assert "redirect:'error'" in route and 'size>2048' in route
+    assert 'data.vmStopped!==true' in route
+    assert 'openCredential' not in route and 'login-vault' not in route
