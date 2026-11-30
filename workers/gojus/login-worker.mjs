@@ -20,14 +20,15 @@ export async function testLogin(input,env=process.env){
   if(!validLogin(input,loginUrl)||!allowedRequest(successUrl,new URL(loginUrl).origin)||successUrl===loginUrl||new URL(successUrl).hash||new URL(successUrl).search)return 'unavailable';
   // Explicit deployment attestation: external network policy must pin the approved host
   // to public addresses and deny all other destinations, including DNS rebinding.
-  if(env.GOJUS_LOGIN_EGRESS_VERIFIED!=='1')return 'unavailable';
+  if(env.GOJUS_LOGIN_TEST_ENABLED!=='1'||env.FLIP_BROWSER_QA_ENABLED!=='0'||env.GOJUS_LOGIN_EGRESS_VERIFIED!=='1')return 'unavailable';
   let browser;let submitted=false;
   try{
-    browser=await chromium.launch({headless:true,timeout:10000});
+    browser=await chromium.launch({headless:true,chromiumSandbox:true,timeout:10000,env:{PATH:process.env.PATH||'/usr/bin:/bin',HOME:process.env.HOME||'/tmp',LANG:'C.UTF-8'}});
     const context=await browser.newContext({acceptDownloads:false,serviceWorkers:'block',ignoreHTTPSErrors:false});
     const origin=new URL(loginUrl).origin;
     await context.route('**/*',route=>allowedRequest(route.request().url(),origin)?route.continue():route.abort());
-    if(typeof context.routeWebSocket==='function')await context.routeWebSocket('**/*',socket=>socket.close());
+    if(typeof context.routeWebSocket!=='function')return 'unavailable';
+    await context.routeWebSocket('**/*',socket=>socket.close());
     const page=await context.newPage();
     page.setDefaultTimeout(7000);
     await page.goto(loginUrl,{waitUntil:'domcontentloaded',timeout:10000});
@@ -60,7 +61,7 @@ export function serve(env=process.env){
   if(token.length<32)throw Error('Worker configuration unavailable');
   const server=http.createServer(async(req,res)=>{
     function reply(status,result){const body=JSON.stringify({result});res.writeHead(status,{'Content-Type':'application/json','Content-Length':Buffer.byteLength(body),'Cache-Control':'no-store','Connection':'close'});res.end(body);}
-    if(req.method!=='POST'||req.url!=='/v1/login-test'||!authenticated(req,token))return reply(403,'unavailable');
+    if(env.GOJUS_LOGIN_TEST_ENABLED!=='1'||env.FLIP_BROWSER_QA_ENABLED!=='0'||env.GOJUS_LOGIN_EGRESS_VERIFIED!=='1'||req.method!=='POST'||req.url!=='/v1/login-test'||!authenticated(req,token))return reply(403,'unavailable');
     if(req.headers['content-type']!=='application/json'||req.headers['transfer-encoding']||!/^\d+$/.test(req.headers['content-length']||'')||Number(req.headers['content-length'])>8192)return reply(400,'unavailable');
     if(busy)return reply(503,'unavailable');
     busy=true;
