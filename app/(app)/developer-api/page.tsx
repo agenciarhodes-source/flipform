@@ -6,5 +6,5 @@ export default async function DeveloperApiPage() {
   const session = await getVerifiedSession();
   if (!session) redirect('/login');
   if (session.role !== 'developer' || !(await getWorkspace360Access(session)).api) redirect('/dashboard');
-  redirect('/integrations#flipform-api');
+  redirect('/integrations?app=flipform-api');
 }

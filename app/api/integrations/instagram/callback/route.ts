@@ -31,7 +31,7 @@ function appBaseUrl() {
 }
 
 function redirect(result: 'connected' | 'cancelled' | 'permissions' | 'conflict' | 'error', stage?: InstagramConnectStage, code?: string | null) {
-  const url = new URL(`/integrations?instagram=${result}`, appBaseUrl());
+  const url = new URL(`/integrations?app=instagram&instagram=${result}`, appBaseUrl());
   // Where it stopped and Meta's numeric code, so the screen says what to fix (never a token or message).
   if (stage) url.searchParams.set('stage', stage);
   if (code) url.searchParams.set('code', code);

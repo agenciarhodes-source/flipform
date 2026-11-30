@@ -22,7 +22,7 @@ function redirect(
 ) {
   const path = authorizationMode === 'platform_managed'
     ? `/admin/integrations?meta=${result}${tenantId ? `&metaTenant=${encodeURIComponent(tenantId)}` : ''}`
-    : `/integrations?meta=${result}`;
+    : `/integrations?app=meta-ads&meta=${result}`;
   return NextResponse.redirect(new URL(path, getMetaOAuthRedirectUri()));
 }
 function clearState(response: NextResponse) {
