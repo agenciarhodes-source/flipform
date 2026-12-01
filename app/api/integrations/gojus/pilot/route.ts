@@ -27,8 +27,9 @@ export const POST=withPermission('INTEGRATIONS_EDIT',async(req,session)=>{
   try{
     if(!await tenantHasFeature(session.tenantId,'gojus_robot'))return denied();
     if(!await admitGoJusLogin(session.tenantId))return json({ok:false,step:'admission'},503);
-    if(!await tenantHasFeature(session.tenantId,'gojus_robot')||!await gojusAdmissionOpen())return denied();
     const claim=issuePilotClaim(config.key);
+    if(!await tenantHasFeature(session.tenantId,'gojus_robot')||!await gojusAdmissionOpen())return denied();
+    if(Date.now()>=claim.expiresAtMs)return denied();
     const response=await fetch(workerUrl,{method:'POST',headers:transport,body:JSON.stringify(claim),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(90000)});
     if(!response.ok||response.headers.get('content-type')?.split(';')[0]!=='application/json'||!response.body){
       await response.body?.cancel().catch(()=>undefined);
