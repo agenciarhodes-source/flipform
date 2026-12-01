@@ -53,3 +53,15 @@ def test_gojus_pilot_dispatch_requires_access_and_admission():
     assert "redirect:'error'" in route and 'size>2048' in route
     assert 'data.vmStopped!==true' in route
     assert 'openCredential' not in route and 'login-vault' not in route
+
+def test_gojus_pilot_stop_is_platform_only_and_never_resumes():
+    route=read('app/api/integrations/gojus/pilot/stop/route.ts')
+    worker=read('workers/browser/api/login-pilot-stop.mjs')
+    dispatch=read('app/api/integrations/gojus/pilot/route.ts')
+    assert "session.role!=='developer'" in route and "session.globalRole!=='platform_admin'" in route
+    assert route.index('await closeGoJusAdmission(') < route.index('await fetch(workerUrl')
+    assert 'verificationRequired:true' in route and 'prisma.auditLog.create' in route
+    assert 'resume:false' in worker and 'await sandbox.stop()' in worker
+    assert 'Sandbox.create' not in worker and 'getOrCreate' not in worker
+    assert 'sleep(22000)' in worker and 'flip-browser-pilot-' in worker
+    assert dispatch.index('issuePilotClaim(config.key)') < dispatch.index('await gojusAdmissionOpen()') < dispatch.index('await fetch(workerUrl')
