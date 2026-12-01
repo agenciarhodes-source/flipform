@@ -55,10 +55,16 @@ def test_gojus_pilot_dispatch_requires_access_and_admission():
     assert 'openCredential' not in route and 'login-vault' not in route
 
 def test_gojus_pilot_stop_is_platform_only_and_never_resumes():
-    route=read('app/api/integrations/gojus/pilot/stop/route.ts')
+    route=read('app/api/admin/gojus/pilot/stop/route.ts')
+    retired=read('app/api/integrations/gojus/pilot/stop/route.ts')
+    assert "404" in retired and 'closeGoJusAdmission' not in retired and 'fetch(' not in retired
     worker=read('workers/browser/api/login-pilot-stop.mjs')+read('workers/browser/pilot-stop.mjs')
     dispatch=read('app/api/integrations/gojus/pilot/route.ts')
-    assert "session.role!=='developer'" in route and "session.globalRole!=='platform_admin'" in route
+    assert 'withPlatformAdmin' in route and "session.role!=='platform_admin'" in route and "session.globalRole!=='platform_admin'" in route
+    assert 'session.tenantId' in route and 'now-mfa>900' in route and 'actor.mfaEnabledAt' in route
+    assert "session.role!=='developer'" not in route
+    assert "closeGoJusAdmission({userId:session.userId})" in route
+    assert "where:{slug:'gojus-qa'}" in route and route.index('await closeGoJusAdmission(') < route.index('await prisma.tenant.findUnique(')
     assert route.index('await closeGoJusAdmission(') < route.index('await fetch(workerUrl')
     assert 'verificationRequired:true' in route and 'prisma.auditLog.create' in route
     assert 'resume:false' in worker and 'await sandbox.stop()' in worker

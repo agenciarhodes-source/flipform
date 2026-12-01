@@ -66,8 +66,8 @@ export async function admitGoJusLogin(tenantId:string,db:Db=prisma):Promise<bool
 
 
 /** Global pilot emergency stop; caller must verify platform operator authorization. */
-export async function closeGoJusAdmission(actor:{tenantId:string;userId:string},db:Db=prisma):Promise<boolean>{
-  if(!actor.tenantId||!actor.userId)return false;
+export async function closeGoJusAdmission(actor:{tenantId?:string;userId:string},db:Db=prisma):Promise<boolean>{
+  if(!actor.userId)return false;
   try{
     await db.$transaction(async tx=>{
       await tx.$executeRaw(Prisma.sql`

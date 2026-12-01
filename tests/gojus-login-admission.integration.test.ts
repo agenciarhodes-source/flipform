@@ -38,6 +38,10 @@ test('GoJus admission: default denial, global concurrency, tenant quota, revocat
       assert.equal(await gojusAdmissionOpen(b),false);
       assert.equal(await admitGoJusLogin('gojus-ci-b',b),false);
       await arm();
+      assert.equal(await closeGoJusAdmission({userId:'gojus-ci-admin'},a),true);
+      assert.equal(await gojusAdmissionOpen(b),false);
+      assert.equal(await admitGoJusLogin('gojus-ci-b',b),false);
+      await arm();
       await a.rateLimitBucket.update({where:{keyHash:GOJUS_ADMISSION_GATE},data:{resetAt:new Date(0)}});
       assert.equal(await admitGoJusLogin('gojus-ci-b',b),false);
       const failing={$transaction:async()=>{throw Error('DB unavailable');},$queryRaw:async()=>{throw Error('DB unavailable');}} as unknown as PrismaClient;
