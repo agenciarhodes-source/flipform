@@ -63,3 +63,20 @@ export async function admitGoJusLogin(tenantId:string,db:Db=prisma):Promise<bool
     return true;
   }catch{return false;}
 }
+
+
+/** Global pilot emergency stop; caller must verify platform operator authorization. */
+export async function closeGoJusAdmission(actor:{tenantId:string;userId:string},db:Db=prisma):Promise<boolean>{
+  if(!actor.tenantId||!actor.userId)return false;
+  try{
+    await db.$transaction(async tx=>{
+      await tx.$executeRaw(Prisma.sql`
+        INSERT INTO rate_limit_buckets (key_hash,count,reset_at,updated_at)
+        VALUES (${GOJUS_ADMISSION_GATE},0,clock_timestamp(),clock_timestamp())
+        ON CONFLICT (key_hash) DO UPDATE SET count=0,reset_at=clock_timestamp(),updated_at=clock_timestamp()
+      `);
+      // Keep the gate closed even if a later audit write is unavailable.
+    },{isolationLevel:Prisma.TransactionIsolationLevel.ReadCommitted,maxWait:2000,timeout:5000});
+    return true;
+  }catch{return false;}
+}
