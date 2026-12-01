@@ -26,3 +26,17 @@ def test_owner_access_reconciliation_rejects_revoked_and_requires_admin_and_audi
     assert "passwordHash" not in route
     assert "tenantUser.create" not in route
     assert "tenantUser.update" not in route
+
+def test_developer_single_company_uses_explicit_tenant_chooser():
+    page = (ROOT / "app/login/page.tsx").read_text(encoding="utf-8")
+    login = (ROOT / "app/api/auth/login/route.ts").read_text(encoding="utf-8")
+    assert "user.globalRole === 'developer_account' && !parsed.data.tenantId && decision.kind === 'ready'" in login
+    assert "parseLoginTenantChoices(data.tenants)" in page
+    assert "setTenantChoices(choices);" in page
+    assert "data.tenants.length < 2" not in page
+    chooser = page.split("if (data.tenantSelectionRequired)", 1)[1].split("if (data.mfaRequired", 1)[0]
+    assert "setSelectedTenantId('');" in chooser
+    assert "return;" in chooser
+    assert "goIn(" not in chooser
+    assert "tenantId: selectedTenantId" in page
+    assert "tenantChoices.length > 0 && !selectedTenantId" in page
