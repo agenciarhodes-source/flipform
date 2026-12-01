@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {pilotConfig,signPilotClaim,validPilotClaim,PILOT_TIMEOUT_MS,pilotIssuerConfig,issuePilotClaim} from '../workers/browser/pilot-policy.mjs';
+import {pilotConfig,signPilotClaim,validPilotClaim,PILOT_TIMEOUT_MS,pilotIssuerConfig,issuePilotClaim,pilotStopConfig,issuePilotStopClaim,validPilotStopClaim} from '../workers/browser/pilot-policy.mjs';
 
 const env={VERCEL:'1',VERCEL_ENV:'production',VERCEL_URL:'flip-browser-staging-test-agenciarhodes-2076s-projects.vercel.app',GOJUS_PILOT_FIXTURE_ENABLED:'1',FLIP_BROWSER_QA_ENABLED:'0',GOJUS_LOGIN_CONFIG_ENABLED:'0',GOJUS_LOGIN_TEST_ENABLED:'0',GOJUS_PILOT_SNAPSHOT_ID:'snap_fixture',GOJUS_PILOT_WORKER_TOKEN:'t'.repeat(40),GOJUS_PILOT_CLAIM_KEY:'a'.repeat(64)};
 const now=1700000000000;
@@ -41,4 +41,18 @@ test('issuer is restricted to exact staging hostname and OFF real-login flags',(
  assert.equal(validPilotClaim(pilotConfig(env),auth,a,now),true);
  assert.equal(validPilotClaim(pilotConfig(env),auth,a,now+20000),false);
  assert.throws(()=>issuePilotClaim('',now));
+});
+
+test('emergency stop claims are separate from execution and work with fixture OFF',()=>{
+ const stopEnv={...env,GOJUS_PILOT_FIXTURE_ENABLED:'0'};
+ const cfg=pilotStopConfig(stopEnv,undefined,true);
+ assert.ok(cfg);
+ const stop=issuePilotStopClaim(cfg.key,now);
+ assert.equal(validPilotStopClaim(cfg,auth,stop,now),true);
+ assert.equal(validPilotClaim(pilotConfig(env),auth,stop,now),false);
+ assert.equal(validPilotStopClaim(cfg,auth,signed,now),false);
+ assert.equal(validPilotStopClaim(cfg,auth,stop,now+20000),false);
+ assert.equal(validPilotStopClaim(cfg,auth,{...stop,command:'anything'},now),false);
+ assert.equal(pilotStopConfig({...stopEnv,GOJUS_LOGIN_TEST_ENABLED:'1'},undefined,true),null);
+ assert.equal(pilotStopConfig({...stopEnv,VERCEL_ENV:'preview'},undefined,true),null);
 });
