@@ -11,7 +11,7 @@ import { Card } from '@/components/ui/card';
 import { Zap } from 'lucide-react';
 import { MfaLoginStep } from '@/components/mfa/mfa-login-step';
 
-type LoginTenantChoice = { id: string; name: string; slug: string };
+import { parseLoginTenantChoices, type LoginTenantChoice } from '@/lib/auth/tenant-login-selection';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -46,10 +46,11 @@ export default function LoginPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Erro no login');
       if (data.tenantSelectionRequired) {
-        if (!Array.isArray(data.tenants) || data.tenants.length < 2) {
+        const choices = parseLoginTenantChoices(data.tenants);
+        if (!choices) {
           throw new Error('Não foi possível selecionar a empresa.');
         }
-        setTenantChoices(data.tenants as LoginTenantChoice[]);
+        setTenantChoices(choices);
         setSelectedTenantId('');
         return;
       }
@@ -96,7 +97,7 @@ export default function LoginPage() {
             <span className="font-heading font-bold text-lg">FlipForm</span>
           </div>
           <h2 className="font-heading text-2xl font-bold mb-2">{mfaToken ? 'Verificação em duas etapas' : tenantChoices.length ? 'Escolha sua empresa' : 'Entrar'}</h2>
-          {!mfaToken && <p className="text-muted-foreground text-sm mb-6">{tenantChoices.length ? 'Você tem acesso a mais de uma empresa. Escolha qual deseja acessar.' : 'Acesse sua conta para gerenciar seus leads.'}</p>}
+          {!mfaToken && <p className="text-muted-foreground text-sm mb-6">{tenantChoices.length ? 'Selecione a empresa autorizada que deseja acessar.' : 'Acesse sua conta para gerenciar seus leads.'}</p>}
           {mfaToken ? (
             <MfaLoginStep mfaToken={mfaToken} onSuccess={goIn} onCancel={() => { setMfaToken(null); setPassword(''); setTenantChoices([]); setSelectedTenantId(''); }} />
           ) : (
