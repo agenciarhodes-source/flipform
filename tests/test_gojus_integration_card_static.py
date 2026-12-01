@@ -56,7 +56,7 @@ def test_gojus_pilot_dispatch_requires_access_and_admission():
 
 def test_gojus_pilot_stop_is_platform_only_and_never_resumes():
     route=read('app/api/integrations/gojus/pilot/stop/route.ts')
-    worker=read('workers/browser/api/login-pilot-stop.mjs')
+    worker=read('workers/browser/api/login-pilot-stop.mjs')+read('workers/browser/pilot-stop.mjs')
     dispatch=read('app/api/integrations/gojus/pilot/route.ts')
     assert "session.role!=='developer'" in route and "session.globalRole!=='platform_admin'" in route
     assert route.index('await closeGoJusAdmission(') < route.index('await fetch(workerUrl')
