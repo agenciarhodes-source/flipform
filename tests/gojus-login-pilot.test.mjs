@@ -56,3 +56,19 @@ test('emergency stop claims are separate from execution and work with fixture OF
  assert.equal(pilotStopConfig({...stopEnv,GOJUS_LOGIN_TEST_ENABLED:'1'},undefined,true),null);
  assert.equal(pilotStopConfig({...stopEnv,VERCEL_ENV:'preview'},undefined,true),null);
 });
+
+import {stopPilotPass} from '../workers/browser/pilot-stop.mjs';
+
+test('stop pass ignores terminal pilot VMs and stops active VMs without resuming',async()=>{
+ const active='flip-browser-pilot-'+'1'.repeat(32),done='flip-browser-pilot-'+'2'.repeat(32);
+ const calls=[];
+ const list=async opts=>{assert.equal(opts.namePrefix,'flip-browser-pilot-');return [{name:done,status:'stopped'},{name:active,status:'running'}];};
+ const get=async opts=>{calls.push(opts);return {status:'running',stop:async()=>calls.push('stop')};};
+ assert.deepEqual(await stopPilotPass(list,get),{stopped:1,failed:0});
+ assert.deepEqual(calls,[{name:active,resume:false},'stop']);
+});
+test('stop pass rejects unrelated VM names and reports SDK failures',async()=>{
+ const active='flip-browser-pilot-'+'1'.repeat(32);
+ await assert.rejects(()=>stopPilotPass(async()=>[{name:'unrelated',status:'running'}],async()=>assert.fail()),/Unexpected name/);
+ assert.deepEqual(await stopPilotPass(async()=>[{name:active,status:'running'}],async()=>{throw Error('SDK unavailable');}),{stopped:0,failed:1});
+});
