@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { decideLoginTenant, type LoginTenantMembership } from '../lib/auth/tenant-login-selection';
+import { decideLoginTenant, parseLoginTenantChoices, type LoginTenantMembership } from '../lib/auth/tenant-login-selection';
 
 const internal: LoginTenantMembership = {
   tenantId: '11111111-1111-4111-8111-111111111111', role: 'owner',
@@ -46,4 +46,19 @@ test('no active allowed membership always denies sign-in', () => {
   assert.equal(decideLoginTenant([pollo], new Set()).kind, 'denied');
   assert.equal(decideLoginTenant([revoked], new Set([revoked.tenantId])).kind, 'denied');
   assert.equal(decideLoginTenant([], new Set()).kind, 'denied');
+});
+
+test('client accepts one authorized company and multiple authorized companies', () => {
+  const single = { id: internal.tenantId, name: internal.tenant.name, slug: internal.tenant.slug };
+  const second = { id: pollo.tenantId, name: pollo.tenant.name, slug: pollo.tenant.slug };
+  assert.deepEqual(parseLoginTenantChoices([single]), [single]);
+  assert.deepEqual(parseLoginTenantChoices([single, second]), [single, second]);
+});
+
+test('client rejects absent, empty, malformed and duplicate tenant choices', () => {
+  const valid = { id: internal.tenantId, name: internal.tenant.name, slug: internal.tenant.slug };
+  for (const invalid of [null, {}, [], [null], [{ id: '', name: 'QA', slug: 'qa' }],
+    [{ ...valid, name: '' }], [{ ...valid, slug: 12 }], [valid, valid]]) {
+    assert.equal(parseLoginTenantChoices(invalid), null);
+  }
 });
