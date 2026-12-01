@@ -1,4 +1,4 @@
-import {createHmac,timingSafeEqual} from 'node:crypto';
+import {createHmac,randomBytes,timingSafeEqual} from 'node:crypto';
 
 export const PILOT_TIMEOUT_MS=60_000;
 export const PILOT_CLAIM_MS=20_000;
@@ -27,4 +27,21 @@ export function validPilotClaim(config,header,body,now=Date.now()){
     !Number.isSafeInteger(body.issuedAtMs)||!Number.isSafeInteger(body.expiresAtMs)||!Number.isSafeInteger(now)||body.issuedAtMs<=0||body.issuedAtMs>now||
     body.expiresAtMs<=now||body.expiresAtMs-body.issuedAtMs>PILOT_CLAIM_MS)return false;
   return safeEqual(body.signature,signPilotClaim(body,config.key));
+}
+
+/** Issuer is restricted to the immutable FlipForm staging deployment, never an alias. */
+export function pilotIssuerConfig(env,hostname){
+  const token=env.GOJUS_PILOT_WORKER_TOKEN||'';
+  const key=env.GOJUS_PILOT_CLAIM_KEY||'';
+  if(env.VERCEL!=='1'||env.VERCEL_ENV!=='production'||
+    !/^flipform-staging-[a-z0-9]+-agenciarhodes-2076s-projects\.vercel\.app$/.test(env.VERCEL_URL||'')||
+    hostname!==env.VERCEL_URL||env.GOJUS_PILOT_FIXTURE_ENABLED!=='1'||env.FLIP_BROWSER_QA_ENABLED!=='0'||
+    env.GOJUS_LOGIN_CONFIG_ENABLED!=='0'||env.GOJUS_LOGIN_TEST_ENABLED!=='0'||
+    !/^[A-Za-z0-9_-]{32,256}$/.test(token)||!/^[a-f0-9]{64}$/.test(key)||token===key)return null;
+  return {token,key};
+}
+export function issuePilotClaim(key,now=Date.now()){
+  if(typeof key!=='string'||!/^[a-f0-9]{64}$/.test(key)||!Number.isSafeInteger(now)||now<=0)throw Error('Invalid pilot configuration');
+  const claim={runId:randomBytes(16).toString('hex'),issuedAtMs:now,expiresAtMs:now+PILOT_CLAIM_MS};
+  return {...claim,signature:signPilotClaim(claim,key)};
 }
