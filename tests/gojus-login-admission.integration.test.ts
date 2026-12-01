@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {PrismaClient} from '@prisma/client';
-import {GOJUS_ADMISSION_GATE,gojusAdmissionKeys,gojusAdmissionOpen,admitGoJusLogin} from '../lib/gojus/login-admission';
+import {GOJUS_ADMISSION_GATE,gojusAdmissionKeys,gojusAdmissionOpen,admitGoJusLogin,closeGoJusAdmission} from '../lib/gojus/login-admission';
 
 function disposableOnly(){
   if(process.env.CI!=='true')throw Error('CI only');
@@ -34,7 +34,7 @@ test('GoJus admission: default denial, global concurrency, tenant quota, revocat
       assert.equal((await a.rateLimitBucket.findUniqueOrThrow({where:{keyHash:ka.globalQuota}})).count,5);
       assert.equal(await admitGoJusLogin('gojus-ci-b',b),true);
       await expireCooldown();
-      await a.rateLimitBucket.update({where:{keyHash:GOJUS_ADMISSION_GATE},data:{count:0}});
+      assert.equal(await closeGoJusAdmission({tenantId:'gojus-ci-a',userId:'gojus-ci-operator'},a),true);
       assert.equal(await gojusAdmissionOpen(b),false);
       assert.equal(await admitGoJusLogin('gojus-ci-b',b),false);
       await arm();
@@ -42,6 +42,7 @@ test('GoJus admission: default denial, global concurrency, tenant quota, revocat
       assert.equal(await admitGoJusLogin('gojus-ci-b',b),false);
       const failing={$transaction:async()=>{throw Error('DB unavailable');},$queryRaw:async()=>{throw Error('DB unavailable');}} as unknown as PrismaClient;
       assert.equal(await gojusAdmissionOpen(failing),false);
+      assert.equal(await closeGoJusAdmission({tenantId:'gojus-ci-a',userId:'gojus-ci-operator'},failing),false);
       assert.equal(await admitGoJusLogin('gojus-ci-a',failing),false);
     }finally{await clean();await Promise.all([a.$disconnect(),b.$disconnect()]);}
 });
