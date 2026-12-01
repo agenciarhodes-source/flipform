@@ -7,6 +7,9 @@
     },
     "api/login-pilot.mjs": {
       "maxDuration": 90
+    },
+    "api/login-pilot-stop.mjs": {
+      "maxDuration": 90
     }
   }
 }

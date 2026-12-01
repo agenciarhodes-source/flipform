@@ -45,3 +45,33 @@ export function issuePilotClaim(key,now=Date.now()){
   const claim={runId:randomBytes(16).toString('hex'),issuedAtMs:now,expiresAtMs:now+PILOT_CLAIM_MS};
   return {...claim,signature:signPilotClaim(claim,key)};
 }
+
+
+// Emergency authorization is a different HMAC domain; it cannot start a VM.
+// The stop endpoint remains available when the synthetic fixture flag is OFF.
+export function pilotStopConfig(env,hostname,worker=false){
+  const token=env.GOJUS_PILOT_WORKER_TOKEN||'';
+  const key=env.GOJUS_PILOT_CLAIM_KEY||'';
+  const pattern=worker?/^flip-browser-staging-[a-z0-9]+-agenciarhodes-2076s-projects\.vercel\.app$/:/^flipform-staging-[a-z0-9]+-agenciarhodes-2076s-projects\.vercel\.app$/;
+  if(env.VERCEL!=='1'||env.VERCEL_ENV!=='production'||!pattern.test(env.VERCEL_URL||'')||
+    (!worker&&hostname!==env.VERCEL_URL)||env.FLIP_BROWSER_QA_ENABLED!=='0'||
+    env.GOJUS_LOGIN_CONFIG_ENABLED!=='0'||env.GOJUS_LOGIN_TEST_ENABLED!=='0'||
+    !/^[A-Za-z0-9_-]{32,256}$/.test(token)||!/^[a-f0-9]{64}$/.test(key)||token===key)return null;
+  return {token,key};
+}
+function signStopClaim(claim,key){
+  return createHmac('sha256',Buffer.from(key,'hex')).update(['gojus-pilot-stop:v1',claim.runId,claim.issuedAtMs,claim.expiresAtMs].join('\n'),'utf8').digest('hex');
+}
+export function issuePilotStopClaim(key,now=Date.now()){
+  if(!/^[a-f0-9]{64}$/.test(key)||!Number.isSafeInteger(now)||now<=0)throw Error('Invalid stop configuration');
+  const claim={runId:randomBytes(16).toString('hex'),issuedAtMs:now,expiresAtMs:now+PILOT_CLAIM_MS};
+  return {...claim,signature:signStopClaim(claim,key)};
+}
+export function validPilotStopClaim(config,header,body,now=Date.now()){
+  if(!config||typeof header!=='string'||header.length>263||!safeEqual(header,'Bearer '+config.token)||!body||typeof body!=='object'||Array.isArray(body)||
+    Object.keys(body).sort().join(',')!=='expiresAtMs,issuedAtMs,runId,signature'||
+    typeof body.runId!=='string'||!/^[a-f0-9]{32}$/.test(body.runId)||typeof body.signature!=='string'||!/^[a-f0-9]{64}$/.test(body.signature)||
+    !Number.isSafeInteger(body.issuedAtMs)||!Number.isSafeInteger(body.expiresAtMs)||!Number.isSafeInteger(now)||body.issuedAtMs<=0||body.issuedAtMs>now||
+    body.expiresAtMs<=now||body.expiresAtMs-body.issuedAtMs>PILOT_CLAIM_MS)return false;
+  return safeEqual(body.signature,signStopClaim(body,config.key));
+}
