@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { buttonVariants, Button } from '@/components/ui/button';
 import { toast } from 'sonner';
 import { GoJusSheetPreview } from './gojus-sheet-preview';
+import { GoJusManualContract } from './gojus-manual-contract';
 
 type CaseView = {
   name: string;
@@ -50,6 +51,7 @@ export function LeadDocumentsTab({ leadId }: { leadId: string }) {
   }
   return (
     <div className="space-y-4">
+      {gojusSheet&&<GoJusManualContract key={leadId+'-contracts'} leadId={leadId}/>}
       {gojusSheet&&<GoJusSheetPreview key={leadId} leadId={leadId}/>}
       {closing.map(entry=><section key={entry.conversationId} className="rounded-lg border p-3 space-y-2">
         <h3 className="font-medium">Contratos assinados</h3>
