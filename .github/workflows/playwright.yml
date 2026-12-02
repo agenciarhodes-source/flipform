@@ -73,7 +73,9 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: Flip Browser synthetic login (no external network or credentials)
-        run: node workers/browser/synthetic-smoke.mjs --ci-fixture
+        run: |
+          node workers/browser/synthetic-smoke.mjs --ci-fixture
+          node tests/gojus-operations-browser.mjs
 
       - name: Flip Browser QA form Origin regression (local synthetic fixture)
         run: node tests/flip-browser-form-origin.mjs
