@@ -3,7 +3,7 @@ import {useState} from 'react';
 import {Button,buttonVariants} from '@/components/ui/button';
 import {toast} from 'sonner';
 type Draft={id:string;name:string;conversationId:string;batchId?:string;situation?:string;expiresAt:string;createdAt:string};
-type Item={id:string;batchId:string;name:string;conversationId:string;status:string;originalId:string|null;originalHash:string|null;signedId:string|null;sentAt:string|null;signUrl:string|null};
+type Item={id:string;batchId:string;name:string;conversationId:string;status:string;originalId:string|null;originalHash:string|null;signedId:string|null;sentAt:string|null};
 export type SigningView={enabled:boolean;items:Item[];delivery?:string};
 const labels:Record<string,string>={gojus_creating:'Criação em andamento ou indeterminada',gojus_prepared:'Aguardando PDF convertido',gojus_review:'Aguardando aprovação do PDF',gojus_released:'Link liberado',gojus_signed:'Assinatura recebida — confira o PDF',gojus_refused:'Assinatura recusada',gojus_uncertain:'Resultado incerto — reconciliação manual obrigatória'};
 export function GoJusManualSigning({leadId,endpoint,drafts,view,onChange,busy,onBusy}:{leadId:string;endpoint:string;drafts:Draft[];view:SigningView;onChange:(view:SigningView)=>void;busy:boolean;onBusy:(v:boolean)=>void}){
