@@ -55,7 +55,7 @@ async function batch(scope:Scope,batchId:string,phase:'prepare'|'existing'){
   // Keep the stale-revision guard even after the temporary drafts expire.
   const newer=await prisma.auditLog.findFirst({where:{tenantId:scope.tenantId,entityType:'lead',entityId:scope.leadId,action:'gojus.contract_draft_generated',metadata:{path:['conversationId'],equals:c.conversationId},createdAt:{gte:new Date(first.createdAt)},id:{notIn:selected.map(d=>d.id)}},select:{id:true}});
   if(newer)throw new DraftError('changed');
-  return {selected,c,signer:data.lead.name.trim()};
+  return {selected,c,manifest,signer:data.lead.name.trim()};
 }
 async function artifact(scope:Scope,id:string){
   const row=await prisma.auditLog.findFirst({where:{id,tenantId:scope.tenantId,entityType:'lead',entityId:scope.leadId,action:'gojus.contract_draft_generated'},select:{metadata:true}});
@@ -87,7 +87,7 @@ async function storedPdf(scope:Scope,id:string,kind:'original'|'signed'){
   const audit=await prisma.auditLog.findFirst({where:{tenantId:scope.tenantId,entityType:'lead',entityId:scope.leadId,action:'gojus.signing_pdf_stored',metadata:{path:['attachmentId'],equals:attachmentId}},select:{metadata:true}});
   const parsed=z.object({hash:hex,attachmentId:uuid,draftId:uuid,kind:z.enum(['original','signed'])}).safeParse(audit?.metadata);
   if(!parsed.success||parsed.data.draftId!==id||parsed.data.kind!==kind)return null;
-  return {id:row.id,hash:parsed.data.hash,objectKey:row.objectKey,sizeBytes:row.sizeBytes};
+  return {id:row.id,hash:parsed.data.hash,objectKey:row.objectKey,sizeBytes:row.sizeBytes,conversationId:row.conversationId};
 }
 async function keepPdf(scope:Scope,row:Awaited<ReturnType<typeof contract>>,kind:'original'|'signed',bytes:Buffer){
   const id=fileId(row.id,kind),hash=sha(bytes),cfg=storage(),key=`tenants/${scope.tenantId}/contracts/${id}`;
@@ -108,7 +108,7 @@ async function keepPdf(scope:Scope,row:Awaited<ReturnType<typeof contract>>,kind
     if(changed.count!==1)throw new DraftError('changed');
     await tx.auditLog.create({data:{tenantId:scope.tenantId,userId:scope.userId,entityType:'lead',entityId:scope.leadId,action:'gojus.signing_pdf_stored',metadata:{attachmentId:id,draftId:row.id,kind,hash}}});
   });
-  return {id,hash,objectKey:key,sizeBytes:bytes.length};
+  return {id,hash,objectKey:key,sizeBytes:bytes.length,conversationId:row.conversationId};
 }
 async function stateOf(scope:Scope,row:Awaited<ReturnType<typeof contract>>){
   const token=await zapSignApiToken(scope.tenantId);
@@ -227,4 +227,21 @@ export async function sendSigningLink(scope:Scope,id:string,revalidate:()=>Promi
   if(result.status==='sent')await prisma.leadContract.updateMany({where:{id,tenantId:scope.tenantId,leadId:scope.leadId,status:'gojus_released',sentAt:null},data:{sentAt:new Date()}});
   await prisma.auditLog.create({data:{tenantId:scope.tenantId,userId:scope.userId,entityType:'lead',entityId:scope.leadId,action:'gojus.signing_link_delivery',metadata:{draftId:id,status:result.status,messageId:result.messageId}}});
   return {...await signingView(scope),delivery:result.status};
+}
+
+/** The final bundle may only use the exact released batch and received signed PDFs. */
+export async function reviewedSignedSources(scope:Scope,batchId:string){
+  if(!await signingEnabled(scope))throw new DraftError('not_ready');
+  const b=await batch(scope,batchId,'existing');
+  const releases=await prisma.auditLog.findMany({where:{tenantId:scope.tenantId,entityType:'lead',entityId:scope.leadId,action:'gojus.signing_links_released',metadata:{path:['batchId'],equals:batchId}},take:2,select:{metadata:true}});
+  const approval=z.object({batchId:uuid,files:z.array(z.object({id:uuid,hash:hex})).min(1).max(6)}).safeParse(releases[0]?.metadata);
+  if(releases.length!==1||!approval.success||approval.data.batchId!==batchId||approval.data.files.length!==b.selected.length||new Set(approval.data.files.map(f=>f.id)).size!==b.selected.length)throw new DraftError('changed');
+  const signed=await Promise.all(b.selected.map(async d=>{
+    const row=await contract(scope,d.id);
+    if(row.conversationId!==b.c.conversationId||row.checklistId!==b.c.checklistId||row.status!=='gojus_signed'||!row.signedAt||!row.providerDocToken)throw new DraftError('not_ready');
+    const original=await storedPdf(scope,d.id,'original'),file=await storedPdf(scope,d.id,'signed');
+    if(!original||!file||original.conversationId!==b.c.conversationId||file.conversationId!==b.c.conversationId||!approval.data.files.some(f=>f.id===d.id&&f.hash===original.hash))throw new DraftError('changed');
+    return {...file,draftId:d.id,mimeType:'application/pdf'};
+  }));
+  return {conversationId:b.c.conversationId,checklistId:b.c.checklistId,revision:b.c.revision,sourceManifest:b.manifest.fingerprint,caseFiles:b.manifest.files,signed};
 }
