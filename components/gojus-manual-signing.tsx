@@ -2,6 +2,7 @@
 import {useState} from 'react';
 import {Button,buttonVariants} from '@/components/ui/button';
 import {toast} from 'sonner';
+import {GoJusFinalBundle} from './gojus-final-bundle';
 import {reviewedBatchApprovals} from '@/lib/gojus/manual-signing-rules';
 type Draft={id:string;name:string;conversationId:string;batchId?:string;situation?:string;expiresAt:string;createdAt:string};
 type Item={id:string;batchId:string;expectedIds:string[];name:string;conversationId:string;status:string;originalId:string|null;originalHash:string|null;signedId:string|null;sentAt:string|null};
@@ -33,6 +34,7 @@ export function GoJusManualSigning({leadId,endpoint,drafts,view,onChange,busy,on
       const expectedIds=items[0]?.expectedIds??docs.map(d=>d.id);
       const ids=[...new Set([...expectedIds,...docs.map(d=>d.id),...items.map(i=>i.id)])];
       const approvals=reviewedBatchApprovals(expectedIds,items,checked);
+      const complete=expectedIds.length>0&&expectedIds.length===items.length&&expectedIds.every(id=>items.some(i=>i.id===id&&i.status==='gojus_signed'&&!!i.signedId));
       return <div key={batchId} className="rounded border p-3 space-y-3">
         <p className="text-sm font-medium">Conjunto {batchId.slice(0,8)} · {docs.length?new Date(docs[0]!.createdAt).toLocaleString('pt-BR'):'PDFs e registros preservados após expiração do Word'}</p>
         {ids.map(id=>{
@@ -51,9 +53,10 @@ export function GoJusManualSigning({leadId,endpoint,drafts,view,onChange,busy,on
           </div>;
         })}
         <Button type="button" size="sm" disabled={busy||!approvals} onClick={()=>{if(approvals&&window.confirm('Aprovar todos os PDFs deste conjunto e liberar os links? Nenhuma mensagem será enviada nesta ação.'))void act({action:'release',batchId,approvals,confirmed:true});}}>Aprovar PDFs e liberar assinatura</Button>
+        {items.length>0&&<GoJusFinalBundle key={batchId} leadId={leadId} endpoint={endpoint} batchId={batchId} complete={complete} busy={busy} onBusy={onBusy}/>}
       </div>;
     })}
     {error&&<p role="alert" className="text-sm text-red-600">{error} Recarregue para verificar o estado. Não recrie solicitações incertas.</p>}
-    <p className="text-xs text-muted-foreground">O retorno assinado é guardado separadamente. A assinatura recebida não comprova por si só a adequação jurídica. O PDF completo e o lançamento no GoJus permanecem bloqueados neste piloto.</p>
+    <p className="text-xs text-muted-foreground">O retorno assinado é guardado separadamente. A assinatura recebida não comprova por si só a adequação jurídica. O lançamento no GoJus permanece bloqueado neste piloto.</p>
   </section>;
 }
