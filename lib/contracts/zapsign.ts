@@ -1,4 +1,5 @@
 import 'server-only';
+import {manualSigningTenantEnabled} from '@/lib/gojus/manual-signing-rules';
 
 import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
@@ -92,6 +93,8 @@ export async function zapSignApiToken(tenantId: string) {
 
 /** The case of the conversation, its ZapSign model, and whether every document was received. */
 export async function contractReadiness(tenantId: string, conversationId: string) {
+  // Do not run the old automatic flow alongside the explicitly authorized manual pilot.
+  if(manualSigningTenantEnabled(tenantId))return null;
   const settings = await zapSignSettings(tenantId);
   if (!settings.ready || !settings.allowed || !settings.enabled || !settings.hasToken) return null;
   const chosen = await prisma.conversationDocumentCase.findUnique({ where: { conversationId }, select: { checklistId: true } }).catch(() => null);
