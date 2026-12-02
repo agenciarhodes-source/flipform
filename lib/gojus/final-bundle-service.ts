@@ -55,7 +55,9 @@ async function latest(scope:Scope,batchId:string){
   const row=await prisma.auditLog.findFirst({where:{tenantId:scope.tenantId,entityType:'lead',entityId:scope.leadId,action:'gojus.final_bundle_created',metadata:{path:['batchId'],equals:batchId}},orderBy:[{createdAt:'desc'},{id:'desc'}],select:{metadata:true,createdAt:true}});
   if(!row)return null;
   const m=meta.safeParse(row.metadata);if(!m.success||m.data.batchId!==batchId)throw new DraftError('changed');
-  const a=await prisma.chatAttachment.findFirst({where:{id:m.data.attachmentId,tenantId:scope.tenantId,conversationId:m.data.conversationId,conversation:{leadId:scope.leadId,tenantId:scope.tenantId},sessionRef:'gojus-bundle:'+batchId,status:'ready',expiresAt:{gt:new Date()}},select:{objectKey:true,sizeBytes:true}});
+  const conversation=await prisma.conversation.findFirst({where:{id:m.data.conversationId,tenantId:scope.tenantId,leadId:scope.leadId,channel:'whatsapp'},select:{id:true}});
+  if(!conversation)return null;
+  const a=await prisma.chatAttachment.findFirst({where:{id:m.data.attachmentId,tenantId:scope.tenantId,conversationId:conversation.id,sessionRef:'gojus-bundle:'+batchId,status:'ready',expiresAt:{gt:new Date()}},select:{objectKey:true,sizeBytes:true}});
   if(!a||a.objectKey!==keyFor(scope.tenantId,m.data.attachmentId)||a.sizeBytes!==m.data.size)return null;
   return {...m.data,createdAt:row.createdAt.toISOString()};
 }
@@ -64,12 +66,14 @@ export async function finalBundleView(scope:Scope,batchId:string){
   const item=await latest(scope,batchId);if(!item)return {enabled:true,item:null};
   const approved=await prisma.auditLog.findFirst({where:{tenantId:scope.tenantId,entityType:'lead',entityId:scope.leadId,action:'gojus.final_bundle_approved',metadata:{path:['attachmentId'],equals:item.attachmentId}},select:{metadata:true}});
   const approval=meta.safeParse(approved?.metadata);
-  return {enabled:true,item:{...item,approved:approval.success&&approval.data.hash===item.hash&&approval.data.manifest===item.manifest&&approval.data.batchId===batchId}};
+  return {enabled:true,item:{...item,approvalRecorded:approval.success&&approval.data.hash===item.hash&&approval.data.manifest===item.manifest&&approval.data.batchId===batchId}};
 }
 export async function generateFinalBundle(scope:Scope,batchId:string,oidcToken:string|null,revalidate:()=>Promise<boolean>){
   if(!await revalidate()||!await finalBundleEnabled(scope))throw new DraftError('not_ready');
   const initial=await finalManifest(scope,batchId),storage=cfg();
+  let first=true;
   const output=await renderGoJusPdf({...scope,conversationId:initial.conversationId},oidcToken,async()=>{
+    if(first){first=false;return initial;}
     const current=await finalManifest(scope,batchId);
     if(current.fingerprint!==initial.fingerprint)throw new DraftError('changed');
     return current;
