@@ -9,6 +9,8 @@ import {leadCpfSummary,revealLeadCpf} from '@/lib/leads/cpf';
 import {formatCpf} from '@/lib/leads/cpf-rules';
 import {resolveAttachmentStorage,createAttachmentUploadUrl,createAttachmentDownloadUrl,deleteAttachmentObject,attachmentObjectExists} from '@/lib/storage/attachment-storage';
 import {contractDraftPlan,draftValues,DRAFT_TTL_MS,DRAFT_TOTAL_MAX,type DraftSituation} from './contract-draft-rules';
+import {selectLatestCaseFiles} from './bundle-selection';
+import {backupCutoff} from '@/lib/storage/attachment-retention';
 
 const ACTION='gojus.contract_draft_generated';
 const sha=(bytes:Uint8Array)=>createHash('sha256').update(bytes).digest('hex');
@@ -41,6 +43,24 @@ async function caseInfo(scope:Scope){
   const choices=cases.flatMap(c=>{const list=checklists.find(l=>l.id===c.checklistId);return list?[{conversationId:c.conversationId,checklistId:list.id,name:list.name,revision:list.updatedAt.toISOString()}]:[];});
   return {lead,choices,templates:settings.templates};
 }
+async function documentManifest(scope:Scope,conversationId:string,checklistId:string){
+  const checklist=await prisma.documentChecklist.findFirst({where:{id:checklistId,tenantId:scope.tenantId,enabled:true},select:{items:true}});
+  if(!checklist||!Array.isArray(checklist.items)||!checklist.items.length||checklist.items.length>30)throw new DraftError('not_ready');
+  const keys=checklist.items.flatMap(i=>i&&typeof i==='object'&&!Array.isArray(i)&&typeof i.key==='string'?[i.key]:[]);
+  if(keys.length!==checklist.items.length||new Set(keys).size!==keys.length)throw new DraftError('invalid');
+  const rows=await prisma.leadDocument.findMany({where:{tenantId:scope.tenantId,leadId:scope.leadId,conversationId,checklistId,itemKey:{in:keys}},select:{itemKey:true,messageId:true,status:true},take:301});
+  if(rows.length>300)throw new DraftError('not_ready');
+  const ids=[...new Set(rows.map(r=>r.messageId))];
+  const messages=await prisma.message.findMany({where:{tenantId:scope.tenantId,conversationId,direction:'inbound',id:{in:ids}},select:{id:true,createdAt:true,providerTimestamp:true}});
+  const times=new Map(messages.map(m=>[m.id,m.providerTimestamp||m.createdAt]));
+  if(ids.some(id=>!times.has(id)))throw new DraftError('invalid');
+  const selected=selectLatestCaseFiles(keys,rows.map(r=>({...r,createdAt:times.get(r.messageId)!})));
+  if(!selected)throw new DraftError('not_ready');
+  const files=await prisma.chatAttachment.findMany({where:{tenantId:scope.tenantId,conversationId,clientMessageId:{in:selected},status:'ready',expiresAt:{gt:new Date()},createdAt:{gt:backupCutoff(new Date())}},select:{id:true,clientMessageId:true,objectKey:true,mimeType:true,sizeBytes:true}});
+  if(files.length!==selected.length||new Set(files.map(f=>f.clientMessageId)).size!==selected.length||
+    files.some(f=>f.objectKey!==`tenants/${scope.tenantId}/whatsapp/${f.id}`||!['application/pdf','image/jpeg','image/png'].includes(f.mimeType)||f.sizeBytes<=0))throw new DraftError('not_ready');
+  return createHash('sha256').update(JSON.stringify(selected.map(id=>files.find(f=>f.clientMessageId===id)))).digest('hex');
+}
 async function currentDrafts(scope:Scope){
   const rows=await prisma.auditLog.findMany({where:{tenantId:scope.tenantId,entityType:'lead',entityId:scope.leadId,action:ACTION,createdAt:{gte:new Date(Date.now()-DRAFT_TTL_MS)}},orderBy:{createdAt:'desc'},take:60,select:{id:true,metadata:true,createdAt:true}});
   return rows.flatMap(row=>{const item=artifactSchema.safeParse(row.metadata);return item.success&&Date.parse(item.data.expiresAt)>Date.now()?[{id:row.id,...item.data,createdAt:row.createdAt.toISOString()}]:[];});
@@ -65,6 +85,7 @@ export async function generateContractDrafts(scope:Scope,input:DraftInput,revali
   if(!c)throw new DraftError('invalid');
   const plan=contractDraftPlan(data.templates,c.checklistId,input.situation);
   if(!plan.ready||JSON.stringify(plan.templates.map(t=>t.id))!==JSON.stringify(input.templateIds))throw new DraftError('changed');
+  const manifest=await documentManifest(scope,c.conversationId,c.checklistId);
   const trusted:Record<string,string|null>={'TESE':c.name,'DATA':longDate(new Date())};
   if(plan.fields.includes('CPF')){
     const cpf=await revealLeadCpf({tenantId:scope.tenantId,leadId:scope.leadId,userId:scope.userId});
@@ -97,6 +118,7 @@ export async function generateContractDrafts(scope:Scope,input:DraftInput,revali
     const latest=await caseInfo(scope);
     const current=latest.choices.find(v=>v.conversationId===c.conversationId);
     if(!current||current.checklistId!==c.checklistId||current.revision!==c.revision||JSON.stringify(contractDraftPlan(latest.templates,c.checklistId,input.situation))!==JSON.stringify(plan))throw new DraftError('changed');
+    if(await documentManifest(scope,c.conversationId,c.checklistId)!==manifest)throw new DraftError('changed');
     // No PII values, credentials, storage links or raw documents in audit.
     await prisma.auditLog.createMany({data:rendered.map(f=>({id:f.id,tenantId:scope.tenantId,userId:scope.userId,entityType:'lead',entityId:scope.leadId,action:ACTION,metadata:{conversationId:c.conversationId,templateId:f.templateId,name:f.name,bytes:f.bytes.byteLength,sha256:f.sha256,templateSha256:f.templateSha256,expiresAt}}))});
   }catch(error){
