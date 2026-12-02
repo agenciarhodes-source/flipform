@@ -1,0 +1,16 @@
+# GoJus — leitura assistida para geração de contratos
+
+## Fluxo
+Na aba Documentos do lead, abra Gerar contrato, selecione a conversa/tese e a situação de assinatura. O sistema lista exclusivamente os arquivos mais recentes do checklist completo, pertencentes ao mesmo lead, conversa e empresa. Sugere o documento de identidade e o comprovante residencial se os respectivos rótulos forem inequívocos; a atendente confirma os dois arquivos e solicita a leitura. A seleção explícita não depende de nomes específicos de teses.
+
+A leitura usa o transporte de visão já existente do Flip AI, com esquema estruturado, store:false, sem texto de conversas nem dados cadastrais incluídos no prompt. Os dois arquivos selecionados são enviados ao provedor, não apenas metadados; a ativação exige revisão de privacidade/LGPD, autorização de processamento e homologação do modelo com documentos sintéticos. store:false não é garantia de retenção zero pelo provedor. Limites: 5 MiB por arquivo, 8 MiB total, três solicitações por minuto por empresa, saldo positivo e cobrança pelo fluxo de uso document_check. Nenhuma chamada real ao provedor realizada neste PR.
+
+A resposta é transitória, sem gravar os valores extraídos em banco, logs, memória de IA ou cadastro. O backend valida CPF, data e UF, compara titular da identidade com nome/CPF protegido e só sugere endereço quando o comprovante apresenta o mesmo titular. Identidade de terceiros ou CPF divergente não são preenchidos. O comprovante em nome de terceiro (comum no rural) exige revisão manual; não presumir residência. Cada sugestão traz referência ao arquivo e página indicada pelo modelo; a página não constitui verificação independente.
+
+Preenche somente campos conhecidos exigidos pelos modelos: nome completo, RG, nascimento, cidade, UF, endereço, bairro, CEP, nacionalidade, estado civil e profissão quando expressos. Telefone/e-mail continuam provenientes do cadastro, tese e data do servidor. CPF cadastrado é preenchido no Word pelo backend e comparado com a leitura; se ausente, a UI mostra candidato mascarado e orienta cadastro explícito no controle CPF existente. Não sobrescrever CPF com OCR. Dados de representante, testemunhas e demais campos não suportados continuam manuais. A atendente confere e corrige antes de gerar; edição remove a indicação de sugestão intacta. A geração manual existente permanece disponível para casos não suportados, sob conferência humana.
+
+## Ativação e aceite
+- GOJUS_CONTRACT_EXTRACTION_ENABLED=1 somente depois da homologação de privacidade, custo e leitura, com GOJUS_MANUAL_CONTRACT_DRAFT_ENABLED=1 e lifecycle R2 verificado, grants gojus_sheet e lead_cpf e controles de RBAC existentes.
+- Nenhuma flag, concessão, secret, schema, lead ou configuração de produção alterada neste PR. Sem envio de mensagens, assinatura, lançamento, consulta real ou mudança de etapa.
+- Testar nomes incompletos, divergência de CPF, datas inválidas, comprovante de terceiro, menor/representante, documentos expirados ou ambíguos, modelo não mapeado, revogação de acesso e falha de cobrança. Testes puros sintéticos integrados aos jobs existentes; a homologação com o provedor e modelos reais é separada.
+- O fluxo de assinatura, PDF definitivo, idempotência persistente e integração real GoJus permanecem pendentes. Não ativar o botão Lançar no GoJus.
