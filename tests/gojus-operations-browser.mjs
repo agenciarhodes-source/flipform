@@ -28,9 +28,9 @@ const html=`<!doctype html><html lang="pt-BR"><meta charset="utf-8"><body>
 <label>Senha do INSS<input id="inss" type="password"></label>
 <label>Telefone<input id="phone"></label><label>WhatsApp<input id="whatsapp"></label>
 <label>Relato do caso<textarea id="caseSummary" required></textarea></label><label>Menor de idade<input id="isMinor" type="checkbox"></label>
-<label>Benefício<select id="benefit" required><option value=""></option><option>Benefício fictício</option></select></label>
-<label>Estado<select id="state" required><option value=""></option><option>PI</option></select></label>
-<label>Cidade<select id="city" required><option value=""></option><option>Cidade fictícia</option></select></label>
+<label for="benefit">Benefício</label><select id="benefit" required><option value=""></option><option>Benefício fictício</option></select>
+<label for="state">Estado</label><select id="state" required><option value=""></option><option>PI</option></select>
+<label for="city">Cidade</label><select id="city" required><option value=""></option><option>Cidade fictícia</option></select>
 <label>Escolher<input id="pdf" type="file" accept="application/pdf" required></label><button>Salvar</button>
 </form><output id="registrationReceipt"></output></section>
 <section><h2>Lançamento interno fictício de processo</h2>
@@ -74,6 +74,7 @@ try{
       await button('Pré-cadastrar cliente').click();
       await fill('Nome do cliente',p.name);await fill('CPF do cliente',p.cpf);await fill('Telefone',p.phone);await fill('WhatsApp',p.whatsapp);await fill('Relato do caso',p.caseSummary);
       await label('Menor de idade').setChecked(p.isMinor);
+      for(const name of ['Benefício','Estado','Cidade'])assert.equal(await label(name).count(),1,'Unique fixture select label: '+name);
       await label('Benefício').selectOption({label:p.benefit});await label('Estado').selectOption({label:p.state});await label('Cidade').selectOption({label:p.city});
       await label('Escolher').setInputFiles({name:p.pdfName,mimeType:'application/pdf',buffer:pdf});
     }else if(kind==='process'){
