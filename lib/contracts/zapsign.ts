@@ -1,5 +1,5 @@
 import 'server-only';
-import {manualSigningTenantEnabled} from '@/lib/gojus/manual-signing-rules';
+import {manualSigningTenantEnabled,MANUAL_PROVIDER} from '@/lib/gojus/manual-signing-rules';
 
 import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
@@ -109,7 +109,7 @@ export async function contractReadiness(tenantId: string, conversationId: string
   const active = await prisma.$queryRaw<Array<{ id: string }>>`
     SELECT id FROM lead_contracts
     WHERE tenant_id = ${tenantId} AND conversation_id = ${conversationId}
-      AND status IN (${Prisma.join([...ACTIVE_CONTRACT_STATUSES])})
+      AND (provider = ${MANUAL_PROVIDER} OR status IN (${Prisma.join([...ACTIVE_CONTRACT_STATUSES])}))
     LIMIT 1`.catch(() => [{ id: 'unknown' }]);
   if (active.length) return null;
   return { checklist, templateId: template.templateId };
@@ -141,7 +141,7 @@ export async function sendContractIfReady(input: { tenantId: string; conversatio
     SELECT ${contractId}, ${input.tenantId}, ${input.conversationId}, ${ready.checklist.id}, 'creating', NOW(), NOW()
     WHERE NOT EXISTS (
       SELECT 1 FROM lead_contracts WHERE tenant_id = ${input.tenantId} AND conversation_id = ${input.conversationId}
-        AND status IN (${Prisma.join([...ACTIVE_CONTRACT_STATUSES])}))`;
+        AND (provider = ${MANUAL_PROVIDER} OR status IN (${Prisma.join([...ACTIVE_CONTRACT_STATUSES])})))`;
   if (claimed !== 1) return { sent: false as const, reason: 'already_sent' };
 
   const conversation = await prisma.conversation.findFirst({
