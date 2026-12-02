@@ -3,12 +3,13 @@ import {createHash} from 'node:crypto';
 import {z} from 'zod';
 import {prisma} from '@/lib/prisma';
 import {tenantHasFeature} from '@/lib/billing/tenant-features';
+import {revealLeadCpf} from '@/lib/leads/cpf';
 import {zapSignApiToken,zapSignSettings} from '@/lib/contracts/zapsign';
 import {ZAPSIGN_API_BASE} from '@/lib/contracts/zapsign-rules';
 import {enqueueAndDispatchWhatsAppTextMessage} from '@/lib/meta/whatsapp-outbound';
 import {readClosingTemplate} from '@/lib/closing-documents/store';
 import {readAttachmentObject,resolveAttachmentStorage,createAttachmentUploadUrl,attachmentObjectExists} from '@/lib/storage/attachment-storage';
-import {artifactSchema,caseInfo,contractDocumentManifest,currentDrafts,draftEnabled,draftObjectKey,DraftError,type Scope} from './contract-draft-service';
+import {artifactSchema,caseInfo,contractDocumentManifest,currentDrafts,draftEnabled,draftObjectKey,DraftError,signerBinding,type Scope} from './contract-draft-service';
 import {contractDraftPlan} from './contract-draft-rules';
 import {manualSigningTenantEnabled,MANUAL_PROVIDER,MAX_SIGNING_PDF_BYTES,safeSignerUrl,selectSigningBatch,signingDocState,uploadBody,releaseReady} from './manual-signing-rules';
 
@@ -26,7 +27,7 @@ function storage(){
   const s=resolveAttachmentStorage();if(!s.ready)throw new DraftError('not_ready');return s.config;
 }
 export async function signingEnabled(scope:Scope){
-  if(!draftEnabled()||!manualSigningTenantEnabled(scope.tenantId)||process.env.GOJUS_SIGNING_RETENTION_VERIFIED!=='1'||!await tenantHasFeature(scope.tenantId,'gojus_sheet')||!await tenantHasFeature(scope.tenantId,'closing_signed_check'))return false;
+  if(!draftEnabled()||!manualSigningTenantEnabled(scope.tenantId)||process.env.GOJUS_SIGNING_RETENTION_VERIFIED!=='1'||!await tenantHasFeature(scope.tenantId,'gojus_sheet')||!await tenantHasFeature(scope.tenantId,'closing_signed_check')||!await tenantHasFeature(scope.tenantId,'lead_cpf'))return false;
   const s=await zapSignSettings(scope.tenantId);return s.ready&&s.allowed&&s.enabled&&s.hasToken;
 }
 async function batch(scope:Scope,batchId:string){
@@ -40,6 +41,8 @@ async function batch(scope:Scope,batchId:string){
   const manifest=await contractDocumentManifest(scope,c.conversationId,c.checklistId);
   const selected=selectSigningBatch(drafts,{batchId,conversationId:c.conversationId,checklistId:c.checklistId,revision:c.revision,manifest:manifest.fingerprint,templateIds:plan.templates.map(t=>t.id)});
   if(!selected)throw new DraftError('changed');
+  const binding=signerBinding(scope,data.lead.name,await revealLeadCpf(scope));
+  if(!binding||selected.some(d=>d.signerBinding!==binding))throw new DraftError('changed');
   // Do not release an old batch if a later generation exists for the same case.
   if(drafts.some(d=>d.conversationId===c.conversationId&&d.batchId!==batchId&&d.createdAt>=first.createdAt))throw new DraftError('changed');
   return {selected,c,signer:data.lead.name.trim()};
@@ -110,7 +113,7 @@ export async function signingView(scope:Scope){
   const rows=await prisma.leadContract.findMany({where:{tenantId:scope.tenantId,leadId:scope.leadId,provider:MANUAL_PROVIDER},orderBy:{createdAt:'desc'},take:60});
   const items=await Promise.all(rows.map(async row=>{
     const a=await artifact(scope,row.id),original=await storedPdf(scope,row.id,'original'),signed=await storedPdf(scope,row.id,'signed');
-    return {id:row.id,batchId:a.batchId,name:a.name,conversationId:row.conversationId,status:row.status,originalId:original?.id||null,originalHash:original?.hash||null,signedId:signed?.id||null,sentAt:row.sentAt?.toISOString()||null,signUrl:row.status==='gojus_released'?safeSignerUrl(row.signUrl):null};
+    return {id:row.id,batchId:a.batchId,name:a.name,conversationId:row.conversationId,status:row.status,originalId:original?.id||null,originalHash:original?.hash||null,signedId:signed?.id||null,sentAt:row.sentAt?.toISOString()||null};
   }));
   return {enabled,items};
 }
