@@ -38,15 +38,16 @@ export async function finalManifest(scope:Scope,batchId:string){
   const src=await reviewedSignedSources(scope,batchId),storage=cfg();
   const sizes=[...src.caseFiles,...src.signed].map(f=>f.sizeBytes);
   if(sizes.some(s=>!Number.isSafeInteger(s)||s<=0)||sizes.reduce((a,b)=>a+b,0)>GOJUS_INPUT_LIMIT)throw new DraftError('invalid');
+  const sources=[...src.caseFiles.map(f=>({...f,kind:'case' as const,expectedHash:null})),...src.signed.map(f=>({...f,kind:'signed' as const,expectedHash:f.hash}))];
   const ordered:ReviewedSource[]=[];
-  for(const f of src.caseFiles){
-    const hash=sha(await readExact(storage,f.objectKey,f.sizeBytes,GOJUS_INPUT_LIMIT));
-    ordered.push({id:f.id,objectKey:f.objectKey,mimeType:f.mimeType,sizeBytes:f.sizeBytes,sha256:hash,kind:'case'});
-  }
-  for(const f of src.signed){
-    const bytes=await readExact(storage,f.objectKey,f.sizeBytes,GOJUS_INPUT_LIMIT);
-    if(sha(bytes)!==f.hash||bytes.subarray(0,5).toString('ascii')!=='%PDF-')throw new DraftError('changed');
-    ordered.push({id:f.id,objectKey:f.objectKey,mimeType:f.mimeType,sizeBytes:f.sizeBytes,sha256:f.hash,kind:'signed'});
+  // Bound parallelism and aggregate bytes (already capped above). Preserve checklist order.
+  for(let i=0;i<sources.length;i+=4){
+    const group=await Promise.all(sources.slice(i,i+4).map(async f=>{
+      const bytes=await readExact(storage,f.objectKey,f.sizeBytes,GOJUS_INPUT_LIMIT),hash=sha(bytes);
+      if(f.kind==='signed'&&(hash!==f.expectedHash||bytes.subarray(0,5).toString('ascii')!=='%PDF-'))throw new DraftError('changed');
+      return {id:f.id,objectKey:f.objectKey,mimeType:f.mimeType,sizeBytes:f.sizeBytes,sha256:hash,kind:f.kind};
+    }));
+    ordered.push(...group);
   }
   if(!validReviewedSources(scope.tenantId,ordered))throw new DraftError('invalid');
   return {conversationId:src.conversationId,ordered,fingerprint:sha(JSON.stringify([batchId,src.conversationId,src.checklistId,src.revision,src.sourceManifest,ordered]))};
