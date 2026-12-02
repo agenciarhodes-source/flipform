@@ -56,20 +56,24 @@ export function checklistStatus(
   for (const document of documents) {
     if (!document.itemKey) continue;
     const current = best.get(document.itemKey);
+    // A document sent once is accepted: an old "unreadable" copy counts as received.
+    const value: DocumentStatus = document.status === 'unreadable' ? 'received' : document.status;
     // A good copy wins over a problem one, whatever arrived first.
-    if (!current || document.status === 'received') best.set(document.itemKey, document.status);
+    if (!current || value === 'received') best.set(document.itemKey, value);
   }
   return items.map((item) => ({ ...item, status: best.get(item.key) || ('missing' as const) }));
 }
 
-export function documentSummary(caseName: string, status: ReturnType<typeof checklistStatus>) {
+export function documentSummary(caseName: string, status: ReturnType<typeof checklistStatus>, uncheckedFiles = 0) {
   const received = status.filter((item) => item.status === 'received').map((item) => item.label);
-  const problems = status.filter((item) => item.status === 'unreadable' || item.status === 'problem').map((item) => item.label);
+  const problems = status.filter((item) => item.status === 'problem').map((item) => item.label);
   const missing = status.filter((item) => item.status === 'missing').map((item) => item.label);
   return [
     `Documentos do caso "${caseName}":`,
     `recebidos (${received.length}/${status.length}): ${received.join(', ') || 'nenhum'}`,
     problems.length ? `com problema, pedir de novo: ${problems.join(', ')}` : '',
     `faltam: ${missing.join(', ') || 'nenhum'}`,
+    uncheckedFiles ? `arquivos recebidos ainda sem conferência automática: ${uncheckedFiles}. Se a cliente disser que já mandou um documento, considere recebido.` : '',
+    'Nunca peça para reenviar um documento por foto ruim; a equipe confere tudo no fim.',
   ].filter(Boolean).join('\n');
 }
