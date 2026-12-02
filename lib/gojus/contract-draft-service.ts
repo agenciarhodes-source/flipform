@@ -17,7 +17,7 @@ const sha=(bytes:Uint8Array)=>createHash('sha256').update(bytes).digest('hex');
 const idPattern=/^[A-Za-z0-9_-]{1,100}$/;
 const artifactSchema=z.object({conversationId:z.string().regex(idPattern),templateId:z.string().regex(idPattern),name:z.string().min(1).max(90),bytes:z.number().int().positive().max(CLOSING_MAX_BYTES),sha256:z.string().regex(/^[a-f0-9]{64}$/),templateSha256:z.string().regex(/^[a-f0-9]{64}$/),expiresAt:z.string().datetime()}).strict();
 export const draftRequest=z.object({conversationId:z.string().regex(idPattern),situation:z.enum(['adult','minor','rogo']),templateIds:z.array(z.string().regex(idPattern)).min(1).max(6),values:z.record(z.string(),z.string().max(500)),confirmed:z.literal(true)}).strict();
-type Scope={tenantId:string;leadId:string;userId:string};
+export type Scope={tenantId:string;leadId:string;userId:string};
 type DraftInput=z.infer<typeof draftRequest>;
 export class DraftError extends Error{constructor(public code:'not_ready'|'invalid'|'changed'|'unavailable'){super(code);}}
 function storageForDrafts(){
@@ -31,7 +31,7 @@ function objectKey(tenantId:string,id:string){
   if(!idPattern.test(tenantId)||!/^[a-f0-9-]{36}$/.test(id))throw new DraftError('invalid');
   return `flip-pdf-temp/${tenantId}/${id}.docx`;
 }
-async function caseInfo(scope:Scope){
+export async function caseInfo(scope:Scope){
   const lead=await prisma.lead.findFirst({where:{id:scope.leadId,tenantId:scope.tenantId},select:{id:true,name:true,email:true,phone:true,state:true,city:true}});
   if(!lead)throw new DraftError('invalid');
   const conversations=await prisma.conversation.findMany({where:{tenantId:scope.tenantId,leadId:scope.leadId,channel:'whatsapp'},select:{id:true},take:31});
@@ -43,7 +43,7 @@ async function caseInfo(scope:Scope){
   const choices=cases.flatMap(c=>{const list=checklists.find(l=>l.id===c.checklistId);return list?[{conversationId:c.conversationId,checklistId:list.id,name:list.name,revision:list.updatedAt.toISOString()}]:[];});
   return {lead,choices,templates:settings.templates};
 }
-async function documentManifest(scope:Scope,conversationId:string,checklistId:string){
+export async function contractDocumentManifest(scope:Scope,conversationId:string,checklistId:string){
   const checklist=await prisma.documentChecklist.findFirst({where:{id:checklistId,tenantId:scope.tenantId,enabled:true},select:{items:true}});
   if(!checklist||!Array.isArray(checklist.items)||!checklist.items.length||checklist.items.length>30)throw new DraftError('not_ready');
   const keys=checklist.items.flatMap(i=>i&&typeof i==='object'&&!Array.isArray(i)&&typeof i.key==='string'?[i.key]:[]);
@@ -59,7 +59,8 @@ async function documentManifest(scope:Scope,conversationId:string,checklistId:st
   const files=await prisma.chatAttachment.findMany({where:{tenantId:scope.tenantId,conversationId,clientMessageId:{in:selected},status:'ready',expiresAt:{gt:new Date()},createdAt:{gt:backupCutoff(new Date())}},select:{id:true,clientMessageId:true,objectKey:true,mimeType:true,sizeBytes:true}});
   if(files.length!==selected.length||new Set(files.map(f=>f.clientMessageId)).size!==selected.length||
     files.some(f=>f.objectKey!==`tenants/${scope.tenantId}/whatsapp/${f.id}`||!['application/pdf','image/jpeg','image/png'].includes(f.mimeType)||f.sizeBytes<=0))throw new DraftError('not_ready');
-  return createHash('sha256').update(JSON.stringify(selected.map(id=>files.find(f=>f.clientMessageId===id)))).digest('hex');
+  const ordered=selected.map((id,index)=>{const file=files.find(f=>f.clientMessageId===id)!;const item=checklist.items[index];const label=item&&typeof item==='object'&&!Array.isArray(item)&&typeof item.label==='string'?item.label.slice(0,120):'Documento '+(index+1);return {...file,label};});
+  return {files:ordered,fingerprint:createHash('sha256').update(JSON.stringify(ordered)).digest('hex')};
 }
 async function currentDrafts(scope:Scope){
   const rows=await prisma.auditLog.findMany({where:{tenantId:scope.tenantId,entityType:'lead',entityId:scope.leadId,action:ACTION,createdAt:{gte:new Date(Date.now()-DRAFT_TTL_MS)}},orderBy:{createdAt:'desc'},take:60,select:{id:true,metadata:true,createdAt:true}});
@@ -85,7 +86,7 @@ export async function generateContractDrafts(scope:Scope,input:DraftInput,revali
   if(!c)throw new DraftError('invalid');
   const plan=contractDraftPlan(data.templates,c.checklistId,input.situation);
   if(!plan.ready||JSON.stringify(plan.templates.map(t=>t.id))!==JSON.stringify(input.templateIds))throw new DraftError('changed');
-  const manifest=await documentManifest(scope,c.conversationId,c.checklistId);
+  const manifest=(await contractDocumentManifest(scope,c.conversationId,c.checklistId)).fingerprint;
   const trusted:Record<string,string|null>={'TESE':c.name,'DATA':longDate(new Date())};
   if(plan.fields.includes('CPF')){
     const cpf=await revealLeadCpf({tenantId:scope.tenantId,leadId:scope.leadId,userId:scope.userId});
@@ -118,7 +119,7 @@ export async function generateContractDrafts(scope:Scope,input:DraftInput,revali
     const latest=await caseInfo(scope);
     const current=latest.choices.find(v=>v.conversationId===c.conversationId);
     if(!current||current.checklistId!==c.checklistId||current.revision!==c.revision||JSON.stringify(contractDraftPlan(latest.templates,c.checklistId,input.situation))!==JSON.stringify(plan))throw new DraftError('changed');
-    if(await documentManifest(scope,c.conversationId,c.checklistId)!==manifest)throw new DraftError('changed');
+    if((await contractDocumentManifest(scope,c.conversationId,c.checklistId)).fingerprint!==manifest)throw new DraftError('changed');
     // No PII values, credentials, storage links or raw documents in audit.
     await prisma.auditLog.createMany({data:rendered.map(f=>({id:f.id,tenantId:scope.tenantId,userId:scope.userId,entityType:'lead',entityId:scope.leadId,action:ACTION,metadata:{conversationId:c.conversationId,templateId:f.templateId,name:f.name,bytes:f.bytes.byteLength,sha256:f.sha256,templateSha256:f.templateSha256,expiresAt}}))});
   }catch(error){
