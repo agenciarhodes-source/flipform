@@ -7,6 +7,7 @@ import {tenantHasFeature} from '@/lib/billing/tenant-features';
 import {rateLimit} from '@/lib/rate-limit';
 import {contractDraftView,getDraftDownload,generateContractDrafts,draftEnabled,draftRequest,DraftError} from '@/lib/gojus/contract-draft-service';
 import {extractionEnabled,sourceRequest,extractionRequest,listExtractionSources,extractContractFields} from '@/lib/gojus/contract-extraction-service';
+import {signingView,signingRequest,signingEnabled,prepareSigning,refreshSigning,releaseSigning,sendSigningLink} from '@/lib/gojus/manual-signing-service';
 
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
@@ -33,7 +34,7 @@ export const GET=withPermission('LEADS_VIEW',async(req,session,ctx:{params:{id:s
       return NextResponse.redirect(url,{status:303,headers});
     }
     if(req.nextUrl.search)return denied();
-    return json({...await contractDraftView(scope),extractionEnabled:extractionEnabled()&&await tenantHasFeature(session.tenantId,'lead_cpf')});
+    return json({...await contractDraftView(scope),extractionEnabled:extractionEnabled()&&await tenantHasFeature(session.tenantId,'lead_cpf'),signing:await signingView(scope)});
   }catch{return json({error:'Não foi possível preparar os contratos.'},503);}
 });
 export const POST=withPermission('LEADS_VIEW',async(req,session,ctx:{params:{id:string}})=>{
@@ -56,6 +57,17 @@ export const POST=withPermission('LEADS_VIEW',async(req,session,ctx:{params:{id:
       const current=await getVerifiedSessionFromRequest(req);
       return !!current&&current.userId===session.userId&&current.tenantId===session.tenantId&&await eligible(current,leadId);
     };
+    const signing=signingRequest.safeParse(raw);
+    if(signing.success){
+      if(!await signingEnabled(scope))return denied();
+      const rate=await rateLimit({key:'gojus-manual-signing:'+session.tenantId,limit:12,windowMs:60_000});
+      if(!rate.allowed)return json({error:'Muitas solicitações. Confira o andamento antes de continuar.'},429);
+      const input=signing.data;
+      if(input.action==='prepare')return json(await prepareSigning(scope,input,revalidate));
+      if(input.action==='refresh')return json(await refreshSigning(scope,input.draftId,revalidate));
+      if(input.action==='release')return json(await releaseSigning(scope,input,revalidate));
+      return json(await sendSigningLink(scope,input.draftId,revalidate));
+    }
     const sources=sourceRequest.safeParse(raw);
     if(sources.success)return json(await listExtractionSources(scope,sources.data));
     const extract=extractionRequest.safeParse(raw);

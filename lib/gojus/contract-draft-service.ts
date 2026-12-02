@@ -1,12 +1,12 @@
 import 'server-only';
-import {createHash,randomUUID} from 'node:crypto';
+import {createHash,createHmac,randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {prisma} from '@/lib/prisma';
 import {closingDocuments,readClosingTemplate,DOCX_MIME} from '@/lib/closing-documents/store';
 import {closingFieldFor,cleanTemplateName,longDate,CLOSING_MAX_BYTES} from '@/lib/closing-documents/rules';
 import {docxPlaceholders,fillDocx} from '@/lib/closing-documents/docx';
 import {leadCpfSummary,revealLeadCpf} from '@/lib/leads/cpf';
-import {formatCpf} from '@/lib/leads/cpf-rules';
+import {formatCpf,validCpfOrNull} from '@/lib/leads/cpf-rules';
 import {resolveAttachmentStorage,createAttachmentUploadUrl,createAttachmentDownloadUrl,deleteAttachmentObject,attachmentObjectExists} from '@/lib/storage/attachment-storage';
 import {contractDraftPlan,draftValues,DRAFT_TTL_MS,DRAFT_TOTAL_MAX,type DraftSituation} from './contract-draft-rules';
 import {selectLatestCaseFiles} from './bundle-selection';
@@ -15,7 +15,7 @@ import {backupCutoff} from '@/lib/storage/attachment-retention';
 const ACTION='gojus.contract_draft_generated';
 const sha=(bytes:Uint8Array)=>createHash('sha256').update(bytes).digest('hex');
 const idPattern=/^[A-Za-z0-9_-]{1,100}$/;
-const artifactSchema=z.object({conversationId:z.string().regex(idPattern),templateId:z.string().regex(idPattern),name:z.string().min(1).max(90),bytes:z.number().int().positive().max(CLOSING_MAX_BYTES),sha256:z.string().regex(/^[a-f0-9]{64}$/),templateSha256:z.string().regex(/^[a-f0-9]{64}$/),expiresAt:z.string().datetime()}).strict();
+export const artifactSchema=z.object({conversationId:z.string().regex(idPattern),templateId:z.string().regex(idPattern),name:z.string().min(1).max(90),bytes:z.number().int().positive().max(CLOSING_MAX_BYTES),sha256:z.string().regex(/^[a-f0-9]{64}$/),templateSha256:z.string().regex(/^[a-f0-9]{64}$/),expiresAt:z.string().datetime(),batchId:z.string().guid().optional(),situation:z.enum(['adult','minor','rogo']).optional(),checklistId:z.string().regex(idPattern).optional(),checklistRevision:z.string().datetime().optional(),sourceManifest:z.string().regex(/^[a-f0-9]{64}$/).optional(),signerBinding:z.string().regex(/^[a-f0-9]{64}$/).optional()}).strict();
 export const draftRequest=z.object({conversationId:z.string().regex(idPattern),situation:z.enum(['adult','minor','rogo']),templateIds:z.array(z.string().regex(idPattern)).min(1).max(6),values:z.record(z.string(),z.string().max(500)),confirmed:z.literal(true)}).strict();
 export type Scope={tenantId:string;leadId:string;userId:string};
 type DraftInput=z.infer<typeof draftRequest>;
@@ -27,7 +27,12 @@ function storageForDrafts(){
   const storage=resolveAttachmentStorage();return storage.ready?storage.config:null;
 }
 export function draftEnabled(){return storageForDrafts()!==null;}
-function objectKey(tenantId:string,id:string){
+export function signerBinding(scope:Scope,name:string|null|undefined,cpf:unknown){
+  const key=process.env.INTEGRATION_SECRET_KEY;const valid=validCpfOrNull(cpf);
+  if(!key||key.trim().length<16||!name?.trim()||!valid)return null;
+  return createHmac('sha256',key).update(JSON.stringify(['gojus-signing-v1',scope.tenantId,scope.leadId,name.normalize('NFC').trim().replace(/\s+/g,' ').toUpperCase(),valid])).digest('hex');
+}
+export function draftObjectKey(tenantId:string,id:string){
   if(!idPattern.test(tenantId)||!/^[a-f0-9-]{36}$/.test(id))throw new DraftError('invalid');
   return `flip-pdf-temp/${tenantId}/${id}.docx`;
 }
@@ -63,7 +68,7 @@ export async function contractDocumentManifest(scope:Scope,conversationId:string
   const ordered=selected.map((id,index)=>{const file=files.find(f=>f.clientMessageId===id)!;const item=items[index];const label=item&&typeof item==='object'&&!Array.isArray(item)&&typeof item.label==='string'?item.label.slice(0,120):'Documento '+(index+1);return {...file,label};});
   return {files:ordered,fingerprint:createHash('sha256').update(JSON.stringify(ordered)).digest('hex')};
 }
-async function currentDrafts(scope:Scope){
+export async function currentDrafts(scope:Scope){
   const rows=await prisma.auditLog.findMany({where:{tenantId:scope.tenantId,entityType:'lead',entityId:scope.leadId,action:ACTION,createdAt:{gte:new Date(Date.now()-DRAFT_TTL_MS)}},orderBy:{createdAt:'desc'},take:60,select:{id:true,metadata:true,createdAt:true}});
   return rows.flatMap(row=>{const item=artifactSchema.safeParse(row.metadata);return item.success&&Date.parse(item.data.expiresAt)>Date.now()?[{id:row.id,...item.data,createdAt:row.createdAt.toISOString()}]:[];});
 }
@@ -76,9 +81,9 @@ export async function contractDraftView(scope:Scope){
 export async function getDraftDownload(scope:Scope,id:string){
   const storage=storageForDrafts();if(!storage)return null;
   const row=(await currentDrafts(scope)).find(r=>r.id===id);
-  if(!row||!await attachmentObjectExists(storage,{key:objectKey(scope.tenantId,id),sizeBytes:row.bytes}))return null;
+  if(!row||!await attachmentObjectExists(storage,{key:draftObjectKey(scope.tenantId,id),sizeBytes:row.bytes}))return null;
   await prisma.auditLog.create({data:{tenantId:scope.tenantId,userId:scope.userId,entityType:'lead',entityId:scope.leadId,action:'gojus.contract_draft_downloaded',metadata:{artifactId:id}}});
-  return createAttachmentDownloadUrl(storage,{key:objectKey(scope.tenantId,id),downloadName:row.name});
+  return createAttachmentDownloadUrl(storage,{key:draftObjectKey(scope.tenantId,id),downloadName:row.name});
 }
 export async function generateContractDrafts(scope:Scope,input:DraftInput,revalidate:()=>Promise<boolean>){
   const storage=storageForDrafts();if(!storage)throw new DraftError('not_ready');
@@ -95,6 +100,8 @@ export async function generateContractDrafts(scope:Scope,input:DraftInput,revali
   }
   const values=draftValues(plan.fields,input.values,trusted);
   if(!values)throw new DraftError('invalid');
+  const batchId=randomUUID();
+  const binding=input.situation==='adult'?signerBinding(scope,values['NOME COMPLETO'],values.CPF):null;
   const rendered=[];
   let total=0;
   for(const t of plan.templates){
@@ -112,7 +119,7 @@ export async function generateContractDrafts(scope:Scope,input:DraftInput,revali
   const expiresAt=new Date(Date.now()+DRAFT_TTL_MS).toISOString();
   try{
     for(const file of rendered){
-      const key=objectKey(scope.tenantId,file.id);uploaded.push(key);
+      const key=draftObjectKey(scope.tenantId,file.id);uploaded.push(key);
       const response=await fetch(createAttachmentUploadUrl(storage,{key,contentType:DOCX_MIME,contentLength:file.bytes.byteLength}),{method:'PUT',headers:{'Content-Type':DOCX_MIME,'Content-Length':String(file.bytes.byteLength)},body:Buffer.from(file.bytes),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)});
       if(!response.ok||!await attachmentObjectExists(storage,{key,sizeBytes:file.bytes.byteLength}))throw new DraftError('unavailable');
     }
@@ -122,7 +129,7 @@ export async function generateContractDrafts(scope:Scope,input:DraftInput,revali
     if(!current||current.checklistId!==c.checklistId||current.revision!==c.revision||JSON.stringify(contractDraftPlan(latest.templates,c.checklistId,input.situation))!==JSON.stringify(plan))throw new DraftError('changed');
     if((await contractDocumentManifest(scope,c.conversationId,c.checklistId)).fingerprint!==manifest)throw new DraftError('changed');
     // No PII values, credentials, storage links or raw documents in audit.
-    await prisma.auditLog.createMany({data:rendered.map(f=>({id:f.id,tenantId:scope.tenantId,userId:scope.userId,entityType:'lead',entityId:scope.leadId,action:ACTION,metadata:{conversationId:c.conversationId,templateId:f.templateId,name:f.name,bytes:f.bytes.byteLength,sha256:f.sha256,templateSha256:f.templateSha256,expiresAt}}))});
+    await prisma.auditLog.createMany({data:rendered.map(f=>({id:f.id,tenantId:scope.tenantId,userId:scope.userId,entityType:'lead',entityId:scope.leadId,action:ACTION,metadata:{conversationId:c.conversationId,templateId:f.templateId,name:f.name,bytes:f.bytes.byteLength,sha256:f.sha256,templateSha256:f.templateSha256,expiresAt,batchId,situation:input.situation,checklistId:c.checklistId,checklistRevision:c.revision,sourceManifest:manifest,...(binding?{signerBinding:binding}:{})}}))});
   }catch(error){
     await Promise.allSettled(uploaded.map(key=>deleteAttachmentObject(storage,{key})));
     throw error;
