@@ -9,6 +9,9 @@ import {contractDraftView,getDraftDownload,generateContractDrafts,draftEnabled,d
 import {extractionEnabled,sourceRequest,extractionRequest,listExtractionSources,extractContractFields} from '@/lib/gojus/contract-extraction-service';
 import {signingView,signingRequest,signingEnabled,prepareSigning,refreshSigning,releaseSigning,sendSigningLink} from '@/lib/gojus/manual-signing-service';
 
+import {finalBundleRequest,finalBundleEnabled,finalBundleView,generateFinalBundle,approveFinalBundle} from '@/lib/gojus/final-bundle-service';
+import {GoJusBundleError} from '@/lib/gojus/bundle-service';
+
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 export const maxDuration=120;
@@ -32,6 +35,11 @@ export const GET=withPermission('LEADS_VIEW',async(req,session,ctx:{params:{id:s
       const url=await getDraftDownload(scope,id);
       if(!url)return denied();
       return NextResponse.redirect(url,{status:303,headers});
+    }
+    if(params.has('bundle')){
+      const batchId=params.get('bundle')||'';
+      if(!/^[a-f0-9-]{36}$/.test(batchId)||[...params.keys()].length!==1)return denied();
+      return json(await finalBundleView(scope,batchId));
     }
     if(req.nextUrl.search)return denied();
     return json({...await contractDraftView(scope),extractionEnabled:extractionEnabled()&&await tenantHasFeature(session.tenantId,'lead_cpf'),signing:await signingView(scope)});
@@ -57,6 +65,14 @@ export const POST=withPermission('LEADS_VIEW',async(req,session,ctx:{params:{id:
       const current=await getVerifiedSessionFromRequest(req);
       return !!current&&current.userId===session.userId&&current.tenantId===session.tenantId&&await eligible(current,leadId);
     };
+    const bundle=finalBundleRequest.safeParse(raw);
+    if(bundle.success){
+      if(!await finalBundleEnabled(scope))return denied();
+      const rate=await rateLimit({key:'gojus-reviewed-bundle:'+session.tenantId,limit:3,windowMs:60_000});
+      if(!rate.allowed)return json({error:'Muitas solicitações. Confira o andamento antes de continuar.'},429);
+      const input=bundle.data;
+      return json(input.action==='generate'?await generateFinalBundle(scope,input.batchId,req.headers.get('x-vercel-oidc-token'),revalidate):await approveFinalBundle(scope,input,revalidate));
+    }
     const signing=signingRequest.safeParse(raw);
     if(signing.success){
       if(!await signingEnabled(scope))return denied();
@@ -83,6 +99,10 @@ export const POST=withPermission('LEADS_VIEW',async(req,session,ctx:{params:{id:
     if(!limit.allowed)return json({error:'Muitas solicitações. Tente novamente depois.'},429);
     return json(await generateContractDrafts(scope,parsed.data,revalidate));
   }catch(error){
+    if(error instanceof GoJusBundleError){
+      if(error.code==='too_large')return json({error:'Documentos acima do limite de geração.'},413);
+      if(error.code==='changed'||error.code==='incomplete')return json({error:'Documentação pendente ou alterada. Revise o caso.'},409);
+    }
     if(error instanceof DraftError&&['invalid','changed','not_ready'].includes(error.code))return json({error:'Campos, modelos ou caso pendentes ou alterados. Confira os documentos e recarregue.'},409);
     return json({error:'Não foi possível concluir a leitura ou geração. Confira os arquivos e tente novamente.'},503);
   }
