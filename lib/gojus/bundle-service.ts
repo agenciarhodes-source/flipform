@@ -75,17 +75,18 @@ export async function generateGoJusPdf(input:Identity,oidcToken:string|null){
   return renderGoJusPdf(input,oidcToken,()=>selectManifest(input));
 }
 // The resolver is server-only and never constructed from client URLs or file IDs.
-export async function renderGoJusPdf(input:Identity,oidcToken:string|null,resolveManifest:()=>Promise<RenderManifest>){
+export async function renderGoJusPdf(input:Identity,oidcToken:string|null,resolveManifest:()=>Promise<RenderManifest>,reviewed=false){
   const worker=workerConfig();const storage=resolveAttachmentStorage();
   if(!worker||!storage.ready)throw new GoJusBundleError('unavailable');
   const headers=trustedPdfHeaders({workerToken:worker.token,oidcToken,vercelRuntime:process.env.VERCEL==='1'});
   if(!headers)throw new GoJusBundleError('unavailable');
   const manifest=await resolveManifest();
+  if(reviewed&&manifest.ordered.some(a=>!a.sha256||!/^[a-f0-9]{64}$/.test(a.sha256)))throw new GoJusBundleError('incomplete');
   const signal=AbortSignal.timeout(100_000);
   const key=`flip-pdf-temp/${input.tenantId}/${randomUUID()}.pdf`;
   const files=manifest.ordered.map(a=>({url:signedUrl(storage.config,'GET',a.objectKey),mime:a.mimeType,size:a.sizeBytes,...(a.sha256?{sha256:a.sha256}:{})}));
   try{
-    const response=await fetch(worker.url,{method:'POST',headers,body:JSON.stringify({tenantId:input.tenantId,files,outputUrl:signedUrl(storage.config,'PUT',key)}),cache:'no-store',redirect:'error',signal});
+    const response=await fetch(worker.url,{method:'POST',headers,body:JSON.stringify({tenantId:input.tenantId,files,outputUrl:signedUrl(storage.config,'PUT',key),...(reviewed?{reviewed:true}:{})}),cache:'no-store',redirect:'error',signal});
     if(response.status===413)throw new GoJusBundleError('too_large');
     const result=await boundedJson(response);
     if(typeof result?.sha256!=='string'||!/^[a-f0-9]{64}$/.test(result.sha256)||!Number.isSafeInteger(result.size)||result.size<=0||result.size>GOJUS_OUTPUT_LIMIT||!Number.isSafeInteger(result.pages)||result.pages<1||result.pages>120)throw new GoJusBundleError('unavailable');
