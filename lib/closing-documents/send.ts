@@ -1,5 +1,5 @@
 import 'server-only';
-import {manualSigningTenantEnabled} from '@/lib/gojus/manual-signing-rules';
+import {manualSigningTenantEnabled,MANUAL_PROVIDER} from '@/lib/gojus/manual-signing-rules';
 
 import { prisma } from '@/lib/prisma';
 import { tenantHasFeature } from '@/lib/billing/tenant-features';
@@ -36,6 +36,7 @@ async function lastSent(tenantId: string, conversationId: string) {
 export async function closingDocumentsContext(tenantId: string, conversationId: string) {
   // Do not run the old automatic flow alongside the explicitly authorized manual pilot.
   if(manualSigningTenantEnabled(tenantId))return null;
+  if(await prisma.leadContract.findFirst({where:{tenantId,conversationId,provider:MANUAL_PROVIDER},select:{id:true}}).catch(()=>null))return null;
   const settings = await closingDocuments(tenantId).catch(() => null);
   if (!settings?.ready || !settings.enabled || !settings.storageReady || !settings.sendWhen.trim()) return null;
   const templates = templatesForCase(settings.templates, await caseOf(tenantId, conversationId));
