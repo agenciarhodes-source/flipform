@@ -13,7 +13,7 @@ import {artifactSchema,caseInfo,contractDocumentManifest,draftEnabled,draftObjec
 import {contractDraftPlan} from './contract-draft-rules';
 import {manualSigningTenantEnabled,MANUAL_PROVIDER,MAX_SIGNING_PDF_BYTES,safeSignerUrl,selectSigningBatch,signingDocState,uploadBody,releaseReady,signingBatchUsable} from './manual-signing-rules';
 
-const uuid=z.string().uuid();
+const uuid=z.string().guid();
 const hex=z.string().regex(/^[a-f0-9]{64}$/);
 export const signingRequest=z.discriminatedUnion('action',[
   z.object({action:z.literal('prepare'),batchId:uuid,draftId:uuid,confirmed:z.literal(true)}).strict(),
