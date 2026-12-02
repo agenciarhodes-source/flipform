@@ -3,11 +3,12 @@
 import {useEffect,useState} from 'react';
 import {Button,buttonVariants} from '@/components/ui/button';
 import {toast} from 'sonner';
+import {GoJusManualSigning,type SigningView} from './gojus-manual-signing';
 type Situation='adult'|'minor'|'rogo';
 type Plan={ready:boolean;reason:string|null;templates:Array<{id:string;name:string}>;fields:string[]};
 type Source={id:string;label:string};
 type ReadReview={fields:Record<string,{attachmentId:string;page:number;value:string}>;warnings:string[];cpfStatus:'match'|'conflict'|'missing'|'unregistered';cpfCandidate:string|null;cpfSource:{attachmentId:string;page:number}|null};
-type View={extractionEnabled?:boolean;cases:Array<{conversationId:string;name:string;plans:Record<Situation,Plan>}>;lead:{name:string;phone:string|null;email:string|null;city:string|null;state:string|null;cpfMasked:string|null};drafts:Array<{id:string;name:string;conversationId:string;createdAt:string;expiresAt:string}>};
+type View={signing?:SigningView;extractionEnabled?:boolean;cases:Array<{conversationId:string;name:string;plans:Record<Situation,Plan>}>;lead:{name:string;phone:string|null;email:string|null;city:string|null;state:string|null;cpfMasked:string|null};drafts:Array<{id:string;name:string;conversationId:string;createdAt:string;expiresAt:string;batchId?:string;situation?:string}>};
 const automatic=new Set(['CPF','TESE','DATA']);
 function defaults(view:View|null,fields:string[]){
   const known:Record<string,string|null|undefined>={'NOME COMPLETO':view?.lead.name,'EMAIL':view?.lead.email,'TELEFONE':view?.lead.phone,'CIDADE':view?.lead.city,'ESTADO':view?.lead.state};
@@ -134,6 +135,7 @@ export function GoJusManualContract({leadId}:{leadId:string}){
       {view.drafts.map(d=><div key={d.id} className="flex items-center justify-between gap-2 text-sm"><div><p>{d.name}</p><p className="text-xs text-muted-foreground">{view.cases.find(c=>c.conversationId===d.conversationId)?.name||'Caso anterior'} · expira {new Date(d.expiresAt).toLocaleString('pt-BR')}</p></div><a href={endpoint+'?download='+encodeURIComponent(d.id)} target="_blank" rel="noreferrer" className={buttonVariants({size:'sm',variant:'outline'})}>Abrir / baixar Word</a></div>)}
       <p className="text-xs text-muted-foreground">Rascunhos Word temporários, não assinados. Não substituem o contrato definitivo; baixe e revise antes de enviar.</p>
     </div>}
+    {view.signing?.enabled&&<GoJusManualSigning key={leadId+'-signing'} leadId={leadId} endpoint={endpoint} drafts={view.drafts} view={view.signing} onChange={signing=>setView(old=>old?{...old,signing}:old)} busy={busy} onBusy={setBusy}/>}
     <div className="border-t pt-3 space-y-2"><Button type="button" size="sm" disabled>Lançar no GoJus</Button><p className="text-xs text-muted-foreground">Bloqueado até homologar a conexão real, o vínculo dos documentos assinados e o envio do PDF aprovado. Use a Ficha GoJus para preparar a documentação completa quando disponível.</p></div>
   </section>;
 }
