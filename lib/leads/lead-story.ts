@@ -86,7 +86,7 @@ export async function leadStory(tenantId: string, leadId: string): Promise<LeadS
         caseName: firstCase.name,
         received: firstCase.items.filter((item) => item.status === 'received').map((item) => item.label),
         missing: firstCase.items.filter((item) => item.status === 'missing').map((item) => item.label),
-        problems: firstCase.items.filter((item) => item.status === 'unreadable' || item.status === 'problem').map((item) => item.label),
+        problems: firstCase.items.filter((item) => item.status === 'problem').map((item) => item.label),
       }
       : null,
     documentArrivals: arrivals.map((arrival) => {

@@ -82,7 +82,7 @@ export function LeadDocumentsTab({ leadId }: { leadId: string }) {
                   {item.files.map((file, index) => (
                     <a key={file.messageId} href={file.href} target="_blank" rel="noreferrer" download
                       className={buttonVariants({ variant: 'outline', size: 'sm', className: 'h-7 px-2' })} title={file.note || undefined}>
-                      arquivo {index + 1}{file.status !== 'received' ? ` (${LABEL[file.status] || file.status})` : ''}
+                      arquivo {index + 1}{file.status === 'unreadable' || (file.status === 'received' && file.note) ? ' (conferir)' : file.status !== 'received' ? ` (${LABEL[file.status] || file.status})` : ''}
                     </a>
                   ))}
                 </li>

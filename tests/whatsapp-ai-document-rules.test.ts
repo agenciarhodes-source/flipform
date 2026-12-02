@@ -23,3 +23,13 @@ test('uma cópia boa vale mais que uma com problema, e o que falta aparece', () 
   assert.match(summary, /com problema, pedir de novo: Laudo médico/);
   assert.match(summary, /faltam: CPF/);
 });
+
+test('cópia antiga marcada como ilegível conta como recebida e nunca é pedida de novo', () => {
+  const items = parseChecklistItems('RG\nCPF');
+  const status = checklistStatus(items, [{ itemKey: 'rg', status: 'unreadable' }]);
+  assert.deepEqual(status.map((item) => item.status), ['received', 'missing']);
+  const summary = documentSummary('Rural', status, 1);
+  assert.doesNotMatch(summary, /pedir de novo/);
+  assert.match(summary, /sem conferência automática: 1/);
+  assert.match(summary, /Nunca peça para reenviar/);
+});

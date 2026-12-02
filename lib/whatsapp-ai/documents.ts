@@ -2,12 +2,13 @@ import 'server-only';
 
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { streamOpenAiText, type OpenAiJsonSchemaFormat } from '@/lib/flip-ai/openai-responses';
+import { OpenAiResponseError, streamOpenAiText, type OpenAiJsonSchemaFormat } from '@/lib/flip-ai/openai-responses';
 import { getActiveFlipAiTextModel } from '@/lib/flip-ai/text-model-setting';
 import { settleFlipAiUsageCharge } from '@/lib/flip-ai/usage-billing';
 import { sniffAttachmentMimeType } from '@/lib/flip-ai/chat-attachment';
 import { downloadWhatsAppMedia } from '@/lib/meta/whatsapp-media';
 import { checklistStatus, documentSummary, type ChecklistItem, type DocumentStatus } from './document-rules';
+import { acceptedDocumentStatus, NOT_CHECKED_NOTE } from './document-acceptance-rules';
 
 import { tenantHasFeature } from '@/lib/billing/tenant-features';
 import { setLeadCpf } from '@/lib/leads/cpf';
@@ -17,6 +18,11 @@ import { closingItemKey, signedStatusFromReader } from '@/lib/closing-documents/
 import { leadCpfSummary } from '@/lib/leads/cpf';
 
 const MAX_DOCUMENT_BYTES = 15 * 1024 * 1024;
+// Reasoning models spend part of the output budget thinking; 300 tokens cut the answer short.
+const READER_MAX_OUTPUT_TOKENS = 1200;
+// The reply runs in a 60 s function: reading plus one retry must fit in this budget.
+const READER_BUDGET_MS = 32_000;
+const READER_MIN_ATTEMPT_MS = 8_000;
 
 const READER_FORMAT: OpenAiJsonSchemaFormat = {
   type: 'json_schema',
@@ -73,12 +79,13 @@ export async function conversationDocumentContext(tenantId: string, conversation
   }
   const documents = await prisma.leadDocument.findMany({
     where: { tenantId, conversationId },
-    select: { itemKey: true, status: true },
+    select: { itemKey: true, status: true, note: true },
   });
   const status = checklistStatus(checklist.items, documents.map((document) => ({ itemKey: document.itemKey, status: document.status as DocumentStatus })));
+  const unchecked = documents.filter((document) => !document.itemKey && document.status === 'received' && document.note === NOT_CHECKED_NOTE).length;
   return {
     checklist,
-    text: `DOCUMENTOS (não peça de novo o que já foi recebido; peça o que falta, poucos de cada vez):\n${documentSummary(checklist.name, status)}`,
+    text: `DOCUMENTOS (não peça de novo o que já foi recebido; peça o que falta, poucos de cada vez):\n${documentSummary(checklist.name, status, unchecked)}`,
   };
 }
 
@@ -106,7 +113,7 @@ export async function readWhatsAppDocument(input: {
   const mediaId = typeof metadata.mediaId === 'string' ? metadata.mediaId : null;
   if (!mediaId) return null;
 
-  let parts: Array<{ type: 'input_text'; text: string } | { type: 'input_image'; image_url: string } | { type: 'input_file'; filename: string; file_data: string }>;
+  let parts: Array<{ type: 'input_text'; text: string } | { type: 'input_image'; image_url: string; detail: 'high' } | { type: 'input_file'; filename: string; file_data: string }>;
   try {
     const media = await downloadWhatsAppMedia({ mediaId, accessToken: input.accessToken });
     if (media.bytes.byteLength > MAX_DOCUMENT_BYTES) return null;
@@ -118,7 +125,7 @@ export async function readWhatsAppDocument(input: {
       { type: 'input_text', text: 'Confira este arquivo enviado pelo cliente.' },
       mime === 'application/pdf'
         ? { type: 'input_file', filename: fileName, file_data: dataUrl }
-        : { type: 'input_image', image_url: dataUrl },
+        : { type: 'input_image', image_url: dataUrl, detail: 'high' },
     ];
   } catch {
     return null;
@@ -140,8 +147,9 @@ export async function readWhatsAppDocument(input: {
       'Situação de assinatura: '+signedManifest.situation+'. Adulto: titular; menor: representante legal e adolescente de 16 ou 17 anos quando exigido; rogo: assinatura a rogo, digital do titular e duas testemunhas. Na dúvida, signed=false. Não transcreva nomes, CPF ou conteúdo.',
       'Se reconhecer um contrato de fechamento, checklistId e itemKey devem ser null e holderCpf, se existir, deve ser null.',
     ] : []),
-    'detectedType: o que o documento é, em poucas palavras. legible: se dá para ler os dados com clareza.',
-    'problem: null se estiver tudo certo; senão, em uma frase, o problema (ilegível, cortado, vencido, fora da regra).',
+    'Documento de identidade (RG, CNH) de criança vale para o item de documento da criança, se a lista tiver um.',
+    'detectedType: o que o documento é, em poucas palavras. legible: false SOMENTE se não der para saber que documento é nem ler o nome do titular. Foto torta, com reflexo, um pouco desfocada ou com as bordas cortadas é legível.',
+    'problem: null se estiver tudo certo; senão, em uma frase, o problema de conteúdo (vencido, fora da regra, de outra pessoa). Qualidade da foto não é problema.',
     ...(cpfEnabled ? ['holderCpf: leia somente o CPF do titular de RG, CNH, cartão CPF ou CTPS digital, se legível; nunca de terceiro, mãe, cônjuge ou testemunha. Caso contrário null. Fora o holderCpf, não transcreva dados pessoais.'] : ['Não transcreva dados pessoais do documento na resposta.']),
   ].join('\n');
 
@@ -154,23 +162,29 @@ export async function readWhatsAppDocument(input: {
   };
   const readerProperties = { ...(READER_FORMAT.schema.properties as Record<string,unknown>), ...extraProperties };
   const readerFormat: OpenAiJsonSchemaFormat = { ...READER_FORMAT, schema:{...READER_FORMAT.schema, properties:readerProperties, required:Object.keys(readerProperties)} };
-  try {
-    const result = await streamOpenAiText({ instructions, messages: [{ role: 'user', content: parts }] }, () => undefined, {
-      model, textFormat: readerFormat, timeoutMs: 30_000, maxOutputTokens: 300, safetyIdentifier: input.conversationId,
-    });
-    usage = result;
-    answer = JSON.parse(result.text);
-  } catch {
-    answer = null;
+  // One retry: a failed reading must not turn into "illegible" for the customer.
+  const readingStarted = Date.now();
+  for (let attempt = 0; attempt < 2 && !answer; attempt += 1) {
+    const timeLeft = READER_BUDGET_MS - (Date.now() - readingStarted);
+    if (timeLeft < READER_MIN_ATTEMPT_MS) break;
+    try {
+      const result = await streamOpenAiText({ instructions, messages: [{ role: 'user', content: parts }] }, () => undefined, {
+        model, textFormat: readerFormat, timeoutMs: timeLeft, maxOutputTokens: READER_MAX_OUTPUT_TOKENS, safetyIdentifier: input.conversationId,
+      });
+      usage = result;
+      answer = JSON.parse(result.text);
+    } catch (error) {
+      answer = null;
+      if (error instanceof OpenAiResponseError && /^OPENAI_RESPONSE_HTTP_4\d\d$|API_KEY_MISSING|INPUT_EMPTY/.test(error.message)) break;
+    }
   }
   if (usage) await chargeDocumentReading({ ...input, usage });
 
   const list = answer?.checklistId ? checklists.find((item) => item.id === answer!.checklistId) : null;
   const item = list && answer?.itemKey ? list.items.find((entry) => entry.key === answer!.itemKey) : null;
-  const status: DocumentStatus = !answer ? 'unreadable'
-    : !answer.legible ? 'unreadable'
-      : !item ? 'unrecognized'
-        : answer.problem ? 'problem' : 'received';
+  // A document sent once is accepted; the team checks the final PDF before filing.
+  const accepted = acceptedDocumentStatus(answer ? { legible: answer.legible === true, problem: answer.problem } : null, !!item);
+  const status: DocumentStatus = accepted.status;
   const conversation = await prisma.conversation.findFirst({ where: { id: input.conversationId, tenantId: input.tenantId }, select: { leadId: true } });
   const recognized = signedManifest && typeof answer?.closingTemplate === 'string' ? signedManifest.templates.find(t=>t.name===answer!.closingTemplate) : null;
   if (recognized && answer && await tenantHasFeature(input.tenantId,'closing_signed_check')) {
@@ -190,7 +204,7 @@ export async function readWhatsAppDocument(input: {
       itemKey: item?.key || null,
       detectedType: (cpfEnabled && answer?.detectedType ? redactCpfText(answer.detectedType).slice(0, 120) : answer?.detectedType?.slice(0, 120)) || null,
       status,
-      note: (cpfEnabled && answer?.problem ? redactCpfText(answer.problem).slice(0, 300) : answer?.problem?.slice(0, 300)) || null,
+      note: (cpfEnabled && accepted.note ? redactCpfText(accepted.note).slice(0, 300) : accepted.note?.slice(0, 300)) || null,
     },
   }).catch(() => null);
   // The first recognized document decides the case of the conversation.
@@ -205,10 +219,9 @@ export async function readWhatsAppDocument(input: {
 export function documentNote(document: { status: string; detectedType: string | null; note: string | null } | null, fallback: string) {
   if (!document) return fallback;
   const what = document.detectedType || 'documento';
-  if (document.status === 'received') return `[O cliente enviou: ${what}. Conferido e legível.]`;
-  if (document.status === 'unreadable') return `[O cliente enviou um arquivo (${what}), mas não está legível. Peça, com gentileza, uma foto nítida.]`;
-  if (document.status === 'problem') return `[O cliente enviou: ${what}, com problema: ${document.note}. Explique com gentileza e peça de novo.]`;
-  return `[O cliente enviou um arquivo (${what}) que não é nenhum dos documentos da lista. Agradeça e diga qual documento é necessário.]`;
+  if (document.status === 'received' || document.status === 'unreadable') return `[O cliente enviou: ${what}. Recebido. Não peça este documento de novo nem comente a qualidade da foto; peça só o que ainda falta.]`;
+  if (document.status === 'problem') return `[O cliente enviou: ${what}. Observação: ${document.note}. Explique em uma frase e peça o documento certo.]`;
+  return `[O cliente enviou um arquivo (${what}). Aceite como documento extra, agradeça e peça só o que ainda falta. Não diga que está errado.]`;
 }
 
 async function chargeDocumentReading(input: {

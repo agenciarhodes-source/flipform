@@ -31,7 +31,7 @@ export type FlipAiChatAttachment = FlipAiChatAttachmentInfo & { base64: string }
 
 export type FlipAiModelContentPart =
   | { type: 'input_text'; text: string }
-  | { type: 'input_image'; image_url: string }
+  | { type: 'input_image'; image_url: string; detail?: 'low' | 'high' | 'auto' }
   | { type: 'input_file'; filename: string; file_data: string };
 
 function startsWith(bytes: Uint8Array, signature: number[], offset = 0) {
