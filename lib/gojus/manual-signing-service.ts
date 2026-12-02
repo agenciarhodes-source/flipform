@@ -89,7 +89,7 @@ async function keepPdf(scope:Scope,row:Awaited<ReturnType<typeof contract>>,kind
   // overwrite a previous attempt, including one that has not yet committed.
   if(existing)throw new DraftError('changed');
   await prisma.chatAttachment.create({data:{id,tenantId:scope.tenantId,conversationId:row.conversationId,sessionRef:'contract:'+row.id,clientMessageId:`gojus-signing:${row.id}:${kind}`,objectKey:key,name:(kind==='signed'?'Assinado':'Para conferência')+' - '+row.id.slice(0,8)+'.pdf',mimeType:'application/pdf',sizeBytes:bytes.length,status:'pending',expiresAt:new Date(Date.now()+RETENTION)}});
-  const uploaded=await fetch(createAttachmentUploadUrl(cfg,{key,contentType:'application/pdf',contentLength:bytes.length}),{method:'PUT',headers:{'Content-Type':'application/pdf','Content-Length':String(bytes.length)},body:bytes,redirect:'error',signal:AbortSignal.timeout(20000)});
+  const uploaded=await fetch(createAttachmentUploadUrl(cfg,{key,contentType:'application/pdf',contentLength:bytes.length}),{method:'PUT',headers:{'Content-Type':'application/pdf','Content-Length':String(bytes.length)},body:Buffer.from(bytes),redirect:'error',signal:AbortSignal.timeout(20000)});
   if(!uploaded.ok)throw new DraftError('unavailable');
   const saved=await readAttachmentObject(cfg,{key,maxBytes:MAX_SIGNING_PDF_BYTES});
   if(!saved||sha(saved)!==hash)throw new DraftError('unavailable');
@@ -105,7 +105,11 @@ async function stateOf(scope:Scope,row:Awaited<ReturnType<typeof contract>>){
   if(!token||!row.providerDocToken)throw new DraftError('not_ready');
   const response=await fetch(ZAPSIGN_API_BASE+'/docs/'+encodeURIComponent(row.providerDocToken)+'/',{headers:{Authorization:'Bearer '+token},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)});
   const state=response.ok?signingDocState(await response.json().catch(()=>null),row.id,row.providerDocToken):null;
-  if(!state)throw new DraftError('unavailable');return state;
+  if(!state)throw new DraftError('unavailable');
+  const a=await artifact(scope,row.id);
+  const binding=signerBinding(scope,state.signerName,await revealLeadCpf(scope));
+  if(!binding||a.signerBinding!==binding)throw new DraftError('changed');
+  return state;
 }
 export async function signingView(scope:Scope){
   const enabled=await signingEnabled(scope);
@@ -196,6 +200,7 @@ export async function sendSigningLink(scope:Scope,id:string,revalidate:()=>Promi
   if(!await signingEnabled(scope))throw new DraftError('not_ready');
   const row=await contract(scope,id),a=await artifact(scope,id);
   if(row.status!=='gojus_released'||!a.batchId||row.conversationId!==a.conversationId)throw new DraftError('invalid');
+  if(row.sentAt)return {...await signingView(scope),delivery:'sent'};
   const current=await batch(scope,a.batchId);
   if(!current.selected.some(d=>d.id===id))throw new DraftError('changed');
   const approved=await prisma.auditLog.findFirst({where:{tenantId:scope.tenantId,entityType:'lead',entityId:scope.leadId,action:'gojus.signing_links_released',metadata:{path:['batchId'],equals:a.batchId}},select:{metadata:true}});
