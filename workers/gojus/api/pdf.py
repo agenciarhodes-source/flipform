@@ -67,16 +67,21 @@ def validate_manifest(payload, env):
         raise BundleError("Invalid manifest")
     total = 0
     seen = set()
+    kinds = []
+    reviewed_prefix = "/" + env.get("R2_ATTACHMENTS_BUCKET", "") + "/tenants/" + tenant + "/contracts/"
     for f in files:
         if not isinstance(f, dict) or set(f) != ({"url", "mime", "size", "sha256"} if reviewed else {"url", "mime", "size"}) or not isinstance(f["mime"], str) or f["mime"] not in MIMES or type(f["size"]) is not int or not 1 <= f["size"] <= MAX_INPUT or not valid_url(f["url"], tenant, False, env, reviewed):
             raise BundleError("Invalid file")
         path = urlsplit(f["url"]).path
-        if reviewed and (not isinstance(f["sha256"], str) or not re.fullmatch(r"[a-f0-9]{64}", f["sha256"]) or ("/contracts/" in path and f["mime"] != "application/pdf")):
+        if reviewed and (not isinstance(f["sha256"], str) or not re.fullmatch(r"[a-f0-9]{64}", f["sha256"]) or (path.startswith(reviewed_prefix) and f["mime"] != "application/pdf")):
             raise BundleError("Invalid reviewed file")
         if path in seen:
             raise BundleError("Duplicate object")
         seen.add(path)
+        kinds.append("signed" if path.startswith(reviewed_prefix) else "case")
         total += f["size"]
+    if reviewed and ("case" not in kinds or "signed" not in kinds or kinds != sorted(kinds)):
+        raise BundleError("Incomplete or unordered reviewed manifest")
     if total > MAX_INPUT:
         raise OverflowError("Input limit")
     return files, payload["outputUrl"]
