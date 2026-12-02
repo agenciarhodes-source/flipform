@@ -6,7 +6,7 @@ import {toast} from 'sonner';
 type Situation='adult'|'minor'|'rogo';
 type Plan={ready:boolean;reason:string|null;templates:Array<{id:string;name:string}>;fields:string[]};
 type Source={id:string;label:string};
-type ReadReview={fields:Record<string,{attachmentId:string;page:number;value:string}>;warnings:string[];cpfStatus:'match'|'conflict'|'missing'|'unregistered';cpfCandidate:string|null};
+type ReadReview={fields:Record<string,{attachmentId:string;page:number;value:string}>;warnings:string[];cpfStatus:'match'|'conflict'|'missing'|'unregistered';cpfCandidate:string|null;cpfSource:{attachmentId:string;page:number}|null};
 type View={extractionEnabled?:boolean;cases:Array<{conversationId:string;name:string;plans:Record<Situation,Plan>}>;lead:{name:string;phone:string|null;email:string|null;city:string|null;state:string|null;cpfMasked:string|null};drafts:Array<{id:string;name:string;conversationId:string;createdAt:string;expiresAt:string}>};
 const automatic=new Set(['CPF','TESE','DATA']);
 function defaults(view:View|null,fields:string[]){
@@ -45,7 +45,7 @@ export function GoJusManualContract({leadId}:{leadId:string}){
   }
   async function loadSources(){
     if(busy||!plan?.ready||situation===' '||!conversation)return;
-    setBusy(true);setError('');resetReading();setConfirmed(false);
+    setBusy(true);setError('');resetReading();setConfirmed(false);setValues(defaults(view,plan.fields));
     try{
       const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'sources',conversationId:conversation,situation}),cache:'no-store'});
       const data=await r.json();if(!r.ok||!Array.isArray(data.sources))throw Error(data.error||'Documentos indisponíveis.');
@@ -58,7 +58,7 @@ export function GoJusManualContract({leadId}:{leadId:string}){
   async function readFields(){
     if(busy||!plan?.ready||situation===' '||!identityId||!addressId||identityId===addressId)return;
     if(!window.confirm('Confirma que estes são os documentos do titular? Os dois arquivos selecionados serão processados pelo provedor de IA, com consumo de créditos, para sugerir dados do contrato.'))return;
-    setBusy(true);setError('');setConfirmed(false);setReview(null);
+    setBusy(true);setError('');setConfirmed(false);setReview(null);setValues(defaults(view,plan.fields));
     try{
       const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'extract',conversationId:conversation,situation,identityId,addressId,confirmed:true}),cache:'no-store'});
       const data=await r.json();if(!r.ok||!data.fields||!Array.isArray(data.warnings))throw Error(data.error||'Leitura indisponível.');
@@ -114,6 +114,7 @@ export function GoJusManualContract({leadId}:{leadId:string}){
           {review&&<div className="space-y-1" role="status">
             {review.cpfStatus==='match'&&<p className="text-sm">CPF do documento confere com o cadastro protegido.</p>}
             {review.cpfStatus==='unregistered'&&<p className="text-sm">CPF identificado: {review.cpfCandidate}. Cadastre-o na seção CPF do lead após conferir o documento original e reabra esta aba.</p>}
+            {review.cpfSource&&<p className="text-xs text-muted-foreground">CPF · <a className="underline" href={'/api/leads/'+encodeURIComponent(leadId)+'/attachments/'+encodeURIComponent(review.cpfSource.attachmentId)} target="_blank" rel="noreferrer">Documento de identidade</a> · página {review.cpfSource.page}</p>}
             {review.warnings.map(w=><p key={w} className="text-xs text-amber-700">{w}</p>)}
           </div>}
           <p className="text-xs text-muted-foreground">Sugestões não substituem conferência. Dados ausentes, conflitantes ou de representantes exigem revisão manual. A leitura não altera o cadastro.</p>
