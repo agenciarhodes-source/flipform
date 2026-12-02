@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {manualSigningTenantEnabled,safeSignerUrl,safeSigningPdfUrl,signingDocState,uploadBody,selectSigningBatch,releaseReady} from '../lib/gojus/manual-signing-rules';
+import {manualSigningTenantEnabled,safeSignerUrl,safeSigningPdfUrl,signingDocState,uploadBody,selectSigningBatch,releaseReady,signingBatchUsable,reviewedBatchApprovals} from '../lib/gojus/manual-signing-rules';
 const hash='a'.repeat(64),other='b'.repeat(64);
 const expected={batchId:'batch',conversationId:'case',checklistId:'thesis',revision:'revision',manifest:hash,templateIds:['contract','power']};
 const draft=(id:string,templateId:string)=>({id,templateId,batchId:'batch',conversationId:'case',checklistId:'thesis',checklistRevision:'revision',sourceManifest:hash,situation:'adult',sha256:hash,templateSha256:other});
@@ -45,4 +45,24 @@ test('provider state is bound to token, external ID and exactly one signer; exte
   assert.equal(safeSigningPdfUrl('http://zapsign.s3.amazonaws.com/pdf/qa.pdf'),null);
   assert.equal(safeSigningPdfUrl('https://127.0.0.1/qa.pdf'),null);
   assert.equal(safeSigningPdfUrl(pdf),pdf);
+});
+
+test('expired Word blocks new provider creation but not a complete persisted batch review or send',()=>{
+  const now=Date.parse('2026-12-02T12:00:00Z');
+  const rows=[{id:'a',expiresAt:'2026-12-01T12:00:00Z'},{id:'b',expiresAt:'2026-12-01T12:00:00Z'}];
+  assert.equal(signingBatchUsable(rows,'prepare',[],now),false);
+  assert.equal(signingBatchUsable(rows,'existing',['a','b'],now),true);
+  assert.equal(signingBatchUsable(rows,'existing',['a'],now),false);
+  assert.equal(signingBatchUsable(rows,'existing',['a','a'],now),false);
+  assert.equal(signingBatchUsable(rows,'existing',['a','other'],now),false);
+  assert.equal(signingBatchUsable(rows.map(r=>({...r,expiresAt:'2026-12-03T12:00:00Z'})),'prepare',[],now),true);
+});
+test('review UI builds approvals from persistent batch IDs without temporary Word files',()=>{
+  const a={id:'a',status:'gojus_review',originalHash:hash,originalId:'pdf-a'};
+  const b={id:'b',status:'gojus_review',originalHash:other,originalId:'pdf-b'};
+  const checked={a:hash,b:other};
+  assert.deepEqual(reviewedBatchApprovals(['a','b'],[b,a],checked),[{draftId:'a',hash},{draftId:'b',hash:other}]);
+  assert.equal(reviewedBatchApprovals(['a','b'],[a],checked),null);
+  assert.equal(reviewedBatchApprovals(['a','b'],[a,{...b,originalId:null}],checked),null);
+  assert.equal(reviewedBatchApprovals(['a','b'],[a,b],{a:hash,b:hash}),null);
 });
