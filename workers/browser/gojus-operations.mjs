@@ -2,7 +2,8 @@ import {createHash,randomUUID} from 'node:crypto';
 
 // Operational orchestration, NOT a live GoJus adapter. Only an explicitly
 // synthetic driver is accepted until the real portal map and transport are verified.
-const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const canonical=value=>value&&typeof value==='object'&&!Array.isArray(value)?Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])])):Array.isArray(value)?value.map(canonical):value;
+const digest=value=>createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex');
 const fixtureCpf='00000000000';
 const boundedId=(value,prefix)=>typeof value==='string'&&new RegExp('^'+prefix+'[0-9]{1,8}$').test(value);
 const result=(state,extra={})=>({state,...extra});
@@ -57,6 +58,10 @@ export function createGoJusOperations(driver){
     pending=null;used.add(p.reviewId);
     const key=kind==='registration'?'client:'+p.payload.cpf:'process:'+p.payload.clientId+':'+p.payload.caseKey;
     if(attempted.has(key))return result('reconciliation_required');
+    if(kind==='process'){
+      const client=await search(p.payload.cpf);
+      if(client.state!=='found'||client.clientId!==p.payload.clientId)return result('manual_required');
+    }
     const prior=kind==='registration'?await search(p.payload.cpf):await inspectProcess(p.payload.clientId,p.payload.caseKey);
     if(prior.state==='found')return result('already_exists',prior.clientId?{clientId:prior.clientId}:{processId:prior.processId});
     if(prior.state!=='not_found')return result('manual_required');
@@ -68,11 +73,11 @@ export function createGoJusOperations(driver){
       const receipt=await driver.submit(kind);
       if(kind==='registration'&&receipt?.confirmed===true&&boundedId(receipt.clientId,'QA-C-')){
         const check=await search(p.payload.cpf);
-        if(check.state==='found'&&check.clientId===receipt.clientId)return result('registered',{clientId:check.clientId});
+        if(check.state==='found'&&check.clientId===receipt.clientId){attempted.delete(key);return result('registered',{clientId:check.clientId});}
       }
       if(kind==='process'&&receipt?.confirmed===true&&boundedId(receipt.processId,'QA-P-')){
         const check=await inspectProcess(p.payload.clientId,p.payload.caseKey);
-        if(check.state==='found'&&check.processId===receipt.processId)return result('process_registered',{processId:check.processId,status:check.status});
+        if(check.state==='found'&&check.processId===receipt.processId){attempted.delete(key);return result('process_registered',{processId:check.processId,status:check.status});}
       }
     }catch{/* Submission may have succeeded; never retry. */}
     return result('reconciliation_required');
