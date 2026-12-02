@@ -1,4 +1,4 @@
-import {NextResponse,type NextRequest} from 'next/server';
+import {NextResponse} from 'next/server';
 import {prisma} from '@/lib/prisma';
 import {withPermission,canEditLead} from '@/lib/rbac-server';
 import {getLeadScopeForRole} from '@/lib/rbac';
@@ -41,9 +41,16 @@ export const POST=withPermission('LEADS_VIEW',async(req,session,ctx:{params:{id:
     if(req.nextUrl.search||req.headers.get('origin')!==req.nextUrl.origin||
        (req.headers.has('sec-fetch-site')&&req.headers.get('sec-fetch-site')!=='same-origin')||
        req.headers.get('content-type')?.split(';')[0]!=='application/json')return denied();
-    const length=Number(req.headers.get('content-length'));
-    if(!Number.isSafeInteger(length)||length<1||length>32768)return json({error:'Requisição inválida.'},400);
-    const parsed=draftRequest.safeParse(await req.json().catch(()=>null));
+    const declared=req.headers.get('content-length');
+    if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>32768))return json({error:'Requisição inválida.'},400);
+    const reader=req.body?.getReader();
+    if(!reader)return json({error:'Requisição inválida.'},400);
+    const chunks:Uint8Array[]=[];let size=0;let raw:unknown=null;
+    try{
+      while(true){const item=await reader.read();if(item.done)break;size+=item.value.byteLength;if(size>32768)return json({error:'Requisição inválida.'},400);chunks.push(item.value);}
+      raw=JSON.parse(Buffer.concat(chunks,size).toString('utf8'));
+    }catch{return json({error:'Requisição inválida.'},400);}finally{await reader.cancel().catch(()=>undefined);}
+    const parsed=draftRequest.safeParse(raw);
     if(!parsed.success)return json({error:'Confira a seleção dos modelos e os campos.'},400);
     const limit=await rateLimit({key:'gojus-contract-draft:'+session.tenantId+':'+session.userId,limit:3,windowMs:60_000});
     if(!limit.allowed)return json({error:'Muitas solicitações. Tente novamente depois.'},429);
