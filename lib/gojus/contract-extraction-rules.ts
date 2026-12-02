@@ -26,9 +26,9 @@ export function validBirth(v:string,now=new Date()){
   return d.getUTCDate()===Number(m[1])&&d.getUTCMonth()===Number(m[2])-1&&d.getUTCFullYear()===Number(m[3])&&d<=now&&d.getUTCFullYear()>=1900?v:null;
 }
 type Source={attachmentId:string;page:number;value:string};
-export type ExtractionReview={fields:Record<string,Source>;warnings:string[];cpfStatus:'match'|'conflict'|'missing'|'unregistered';cpfCandidate:string|null};
+export type ExtractionReview={fields:Record<string,Source>;warnings:string[];cpfStatus:'match'|'conflict'|'missing'|'unregistered';cpfCandidate:string|null;cpfSource:{attachmentId:string;page:number}|null};
 export function reviewExtraction(input:Extracted,context:{leadName:string;storedCpf:string|null;identityId:string;addressId:string;required:readonly string[];now?:Date}):ExtractionReview{
-  const out:ExtractionReview={fields:{},warnings:[],cpfStatus:'missing',cpfCandidate:null};
+  const out:ExtractionReview={fields:{},warnings:[],cpfStatus:'missing',cpfCandidate:null,cpfSource:null};
   const id=input.identity,address=input.address;
   const cpf=id.recognized?validCpfOrNull(id.cpf?.value):null;
   const registered=validCpfOrNull(context.storedCpf);
@@ -39,13 +39,14 @@ export function reviewExtraction(input:Extracted,context:{leadName:string;stored
     out.warnings.push('Não foi possível vincular a identidade ao titular do lead. Confira manualmente.');return out;
   }
   out.cpfStatus=cpf?(registered?'match':'unregistered'):'missing';
+  if(cpf&&id.cpf)out.cpfSource={attachmentId:context.identityId,page:id.cpf.page};
   if(cpf&&!registered)out.cpfCandidate=formatCpf(cpf);
   if(!cpf)out.warnings.push('CPF não identificado no documento. Confira a fonte original.');
   const add=(key:string,field:z.infer<typeof evidence>,source:string,transform:(v:string)=>string|null=v=>v)=>{
     if(!context.required.includes(key)||!field)return;
     const value=transform(field.value);if(value)out.fields[key]={attachmentId:source,page:field.page,value};
   };
-  add('NOME COMPLETO',id.name,context.identityId);add('RG',id.rg,context.identityId,v=>/^[\dA-Za-z.\- /]{3,30}$/.test(v)?v:null);
+  add('NOME COMPLETO',id.name,context.identityId);add('RG',id.rg,context.identityId,v=>/^[\dA-Za-z.\- /]{3,30}$/.test(v)&&/\d/.test(v)?v:null);
   add('DATA DE NASCIMENTO',id.birth,context.identityId,v=>validBirth(v,context.now));
   add('NACIONALIDADE',id.nationality,context.identityId);add('ESTADO CIVIL',id.civilStatus,context.identityId);add('PROFISSAO',id.profession,context.identityId);
   if(address.recognized&&address.holder&&normalizeName(address.holder.value)===normalizeName(name)){
