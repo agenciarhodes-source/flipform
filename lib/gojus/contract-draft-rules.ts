@@ -7,7 +7,8 @@ export const DRAFT_TOTAL_MAX=12*1024*1024;
 
 // No fallback to a different thesis or blanket generic template. Shared
 // templates must be explicitly mapped to each eligible checklist.
-export function contractDraftPlan(templates:readonly Template[],checklistId:string,situation:DraftSituation){
+export type ContractDraftPlan = {ready:boolean;reason:string|null;templates:Array<{id:string;name:string}>;fields:string[]};
+export function contractDraftPlan(templates:readonly Template[],checklistId:string,situation:DraftSituation):ContractDraftPlan{
   const selected=templates.filter(t=>t.checklistIds.includes(checklistId)&&(t.situation==='all'||t.situation===situation));
   if(!selected.length)return {ready:false,reason:'Associe os modelos de fechamento à tese e ao tipo de assinatura.',templates:[],fields:[]};
   if(selected.length>6||new Set(selected.map(t=>t.id)).size!==selected.length||selected.some(t=>t.kind!=='docx'||!t.known.length||t.unknown.length||t.known.some(k=>!closingFieldFor(k)))){
