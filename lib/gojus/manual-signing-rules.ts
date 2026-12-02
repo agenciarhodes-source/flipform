@@ -1,5 +1,5 @@
 /** The manual pilot is explicitly scoped to one authorized company. */
-export function manualSigningTenantEnabled(tenantId:string,env:NodeJS.ProcessEnv=process.env){
+export function manualSigningTenantEnabled(tenantId:string,env:Readonly<Record<string,string|undefined>>=process.env){
   return env.GOJUS_MANUAL_SIGNING_ENABLED==='1'&&!!tenantId&&env.GOJUS_MANUAL_SIGNING_TENANT_ID===tenantId;
 }
 export const MANUAL_PROVIDER='zapsign_gojus_manual';
@@ -38,4 +38,17 @@ export function selectSigningBatch<T extends Draft>(rows:readonly T[],input:{bat
 }
 export function releaseReady(rows:readonly {status:string;originalHash:string|null;approvedHash?:string}[]){
   return rows.length>0&&rows.every(r=>r.status==='gojus_review'&&!!r.originalHash&&/^[a-f0-9]{64}$/.test(r.originalHash)&&r.originalHash===r.approvedHash);
+}
+
+/** Expiry applies to opening a new provider document, not to reviewing one already prepared. */
+export function signingBatchUsable(rows:readonly {id:string;expiresAt:string}[],phase:'prepare'|'existing',providerIds:readonly string[],now=Date.now()){
+  if(!rows.length||rows.length>6||new Set(rows.map(r=>r.id)).size!==rows.length)return false;
+  if(phase==='prepare')return rows.every(r=>Date.parse(r.expiresAt)>now);
+  return providerIds.length===rows.length&&new Set(providerIds).size===rows.length&&rows.every(r=>providerIds.includes(r.id));
+}
+export function reviewedBatchApprovals(expectedIds:readonly string[],items:readonly {id:string;status:string;originalHash:string|null;originalId:string|null}[],checked:Readonly<Record<string,string>>){
+  if(!expectedIds.length||expectedIds.length>6||new Set(expectedIds).size!==expectedIds.length||items.length!==expectedIds.length||new Set(items.map(i=>i.id)).size!==items.length)return null;
+  const approvals=expectedIds.map(draftId=>({draftId,hash:checked[draftId]||''}));
+  if(!approvals.every(a=>{const i=items.find(i=>i.id===a.draftId);return !!i&&i.status==='gojus_review'&&!!i.originalId&&!!i.originalHash&&/^[a-f0-9]{64}$/.test(a.hash)&&a.hash===i.originalHash;}))return null;
+  return approvals;
 }
