@@ -25,7 +25,7 @@ class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *_args, **_kwargs):
         return None
 
-def valid_url(url, tenant, output, env):
+def valid_url(url, tenant, output, env, reviewed=False):
     if not isinstance(url, str) or len(url) > 2200 or not re.fullmatch(r"[-A-Za-z0-9_]{1,100}", tenant):
         return False
     account = env.get("R2_ACCOUNT_ID", "")
@@ -37,6 +37,9 @@ def valid_url(url, tenant, output, env):
         if u.scheme != "https" or u.netloc != account + ".r2.cloudflarestorage.com" or u.fragment:
             return False
         prefix = "/" + bucket + ("/flip-pdf-temp/" + tenant + "/" if output else "/tenants/" + tenant + "/whatsapp/")
+        contract_prefix = "/" + bucket + "/tenants/" + tenant + "/contracts/"
+        if not output and reviewed and u.path.startswith(contract_prefix):
+            prefix = contract_prefix
         if not u.path.startswith(prefix):
             return False
         suffix = u.path[len(prefix):]
@@ -53,8 +56,11 @@ def valid_url(url, tenant, output, env):
         return False
 
 def validate_manifest(payload, env):
-    if not isinstance(payload, dict) or set(payload) != {"tenantId", "files", "outputUrl"}:
+    if not isinstance(payload, dict) or set(payload) not in ({"tenantId", "files", "outputUrl"}, {"tenantId", "files", "outputUrl", "reviewed"}):
         raise BundleError("Invalid manifest")
+    reviewed = payload.get("reviewed") is True
+    if "reviewed" in payload and (not reviewed or env.get("GOJUS_REVIEWED_BUNDLE_ENABLED") != "1"):
+        raise BundleError("Reviewed bundle disabled")
     tenant = payload["tenantId"]
     files = payload["files"]
     if not isinstance(tenant, str) or not isinstance(files, list) or not 1 <= len(files) <= 40 or not valid_url(payload["outputUrl"], tenant, True, env):
@@ -62,9 +68,11 @@ def validate_manifest(payload, env):
     total = 0
     seen = set()
     for f in files:
-        if not isinstance(f, dict) or set(f) != {"url", "mime", "size"} or not isinstance(f["mime"], str) or f["mime"] not in MIMES or type(f["size"]) is not int or not 1 <= f["size"] <= MAX_INPUT or not valid_url(f["url"], tenant, False, env):
+        if not isinstance(f, dict) or set(f) != ({"url", "mime", "size", "sha256"} if reviewed else {"url", "mime", "size"}) or not isinstance(f["mime"], str) or f["mime"] not in MIMES or type(f["size"]) is not int or not 1 <= f["size"] <= MAX_INPUT or not valid_url(f["url"], tenant, False, env, reviewed):
             raise BundleError("Invalid file")
         path = urlsplit(f["url"]).path
+        if reviewed and (not isinstance(f["sha256"], str) or not re.fullmatch(r"[a-f0-9]{64}", f["sha256"]) or ("/contracts/" in path and f["mime"] != "application/pdf")):
+            raise BundleError("Invalid reviewed file")
         if path in seen:
             raise BundleError("Duplicate object")
         seen.add(path)
@@ -98,6 +106,8 @@ def process(payload, env=os.environ, opener=None, expected_input_sha256=None):
                 raise BundleError("Object changed")
             raw = bytes(data)
             actual = sha256(raw).hexdigest()
+            if f.get("sha256") is not None and actual != f["sha256"]:
+                raise BundleError("Reviewed file changed")
             if expected_input_sha256 is not None and actual != expected_input_sha256:
                 raise BundleError("Invalid synthetic fixture")
             sources.append(Source(raw, f["mime"], actual))
