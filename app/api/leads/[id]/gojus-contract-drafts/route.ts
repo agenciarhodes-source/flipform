@@ -6,6 +6,7 @@ import {getVerifiedSessionFromRequest} from '@/lib/auth';
 import {tenantHasFeature} from '@/lib/billing/tenant-features';
 import {rateLimit} from '@/lib/rate-limit';
 import {contractDraftView,getDraftDownload,generateContractDrafts,draftEnabled,draftRequest,DraftError} from '@/lib/gojus/contract-draft-service';
+import {extractionEnabled,sourceRequest,extractionRequest,listExtractionSources,extractContractFields} from '@/lib/gojus/contract-extraction-service';
 
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
@@ -32,7 +33,7 @@ export const GET=withPermission('LEADS_VIEW',async(req,session,ctx:{params:{id:s
       return NextResponse.redirect(url,{status:303,headers});
     }
     if(req.nextUrl.search)return denied();
-    return json(await contractDraftView(scope));
+    return json({...await contractDraftView(scope),extractionEnabled:extractionEnabled()&&await tenantHasFeature(session.tenantId,'lead_cpf')});
   }catch{return json({error:'Não foi possível preparar os contratos.'},503);}
 });
 export const POST=withPermission('LEADS_VIEW',async(req,session,ctx:{params:{id:string}})=>{
@@ -50,17 +51,27 @@ export const POST=withPermission('LEADS_VIEW',async(req,session,ctx:{params:{id:
       while(true){const item=await reader.read();if(item.done)break;size+=item.value.byteLength;if(size>32768)return json({error:'Requisição inválida.'},400);chunks.push(item.value);}
       raw=JSON.parse(Buffer.concat(chunks,size).toString('utf8'));
     }catch{return json({error:'Requisição inválida.'},400);}finally{await reader.cancel().catch(()=>undefined);}
+    const scope={tenantId:session.tenantId,leadId,userId:session.userId};
+    const revalidate=async()=>{
+      const current=await getVerifiedSessionFromRequest(req);
+      return !!current&&current.userId===session.userId&&current.tenantId===session.tenantId&&await eligible(current,leadId);
+    };
+    const sources=sourceRequest.safeParse(raw);
+    if(sources.success)return json(await listExtractionSources(scope,sources.data));
+    const extract=extractionRequest.safeParse(raw);
+    if(extract.success){
+      if(!extractionEnabled())return denied();
+      const rate=await rateLimit({key:'gojus-contract-extract:'+session.tenantId,limit:3,windowMs:60_000});
+      if(!rate.allowed)return json({error:'Muitas leituras. Tente novamente depois.'},429);
+      return json(await extractContractFields(scope,extract.data,revalidate));
+    }
     const parsed=draftRequest.safeParse(raw);
     if(!parsed.success)return json({error:'Confira a seleção dos modelos e os campos.'},400);
     const limit=await rateLimit({key:'gojus-contract-draft:'+session.tenantId+':'+session.userId,limit:3,windowMs:60_000});
     if(!limit.allowed)return json({error:'Muitas solicitações. Tente novamente depois.'},429);
-    const scope={tenantId:session.tenantId,leadId,userId:session.userId};
-    return json(await generateContractDrafts(scope,parsed.data,async()=>{
-      const current=await getVerifiedSessionFromRequest(req);
-      return !!current&&current.userId===session.userId&&current.tenantId===session.tenantId&&await eligible(current,leadId);
-    }));
+    return json(await generateContractDrafts(scope,parsed.data,revalidate));
   }catch(error){
     if(error instanceof DraftError&&['invalid','changed','not_ready'].includes(error.code))return json({error:'Campos, modelos ou caso pendentes ou alterados. Confira os documentos e recarregue.'},409);
-    return json({error:'Não foi possível gerar os rascunhos.'},503);
+    return json({error:'Não foi possível concluir a leitura ou geração. Confira os arquivos e tente novamente.'},503);
   }
 });
