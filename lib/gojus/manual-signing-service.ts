@@ -5,6 +5,7 @@ import {prisma} from '@/lib/prisma';
 import {tenantHasFeature} from '@/lib/billing/tenant-features';
 import {zapSignApiToken,zapSignSettings} from '@/lib/contracts/zapsign';
 import {ZAPSIGN_API_BASE} from '@/lib/contracts/zapsign-rules';
+import {enqueueAndDispatchWhatsAppTextMessage} from '@/lib/meta/whatsapp-outbound';
 import {readClosingTemplate} from '@/lib/closing-documents/store';
 import {readAttachmentObject,resolveAttachmentStorage,createAttachmentUploadUrl,attachmentObjectExists} from '@/lib/storage/attachment-storage';
 import {artifactSchema,caseInfo,contractDocumentManifest,currentDrafts,draftEnabled,draftObjectKey,DraftError,type Scope} from './contract-draft-service';
@@ -16,6 +17,7 @@ const hex=z.string().regex(/^[a-f0-9]{64}$/);
 export const signingRequest=z.discriminatedUnion('action',[
   z.object({action:z.literal('prepare'),batchId:uuid,draftId:uuid,confirmed:z.literal(true)}).strict(),
   z.object({action:z.literal('refresh'),draftId:uuid}).strict(),
+  z.object({action:z.literal('send'),draftId:uuid,confirmed:z.literal(true)}).strict(),
   z.object({action:z.literal('release'),batchId:uuid,approvals:z.array(z.object({draftId:uuid,hash:hex}).strict()).min(1).max(6),confirmed:z.literal(true)}).strict()
 ]);
 const sha=(bytes:Uint8Array)=>createHash('sha256').update(bytes).digest('hex');
@@ -108,7 +110,7 @@ export async function signingView(scope:Scope){
   const rows=await prisma.leadContract.findMany({where:{tenantId:scope.tenantId,leadId:scope.leadId,provider:MANUAL_PROVIDER},orderBy:{createdAt:'desc'},take:60});
   const items=await Promise.all(rows.map(async row=>{
     const a=await artifact(scope,row.id),original=await storedPdf(scope,row.id,'original'),signed=await storedPdf(scope,row.id,'signed');
-    return {id:row.id,batchId:a.batchId,name:a.name,conversationId:row.conversationId,status:row.status,originalId:original?.id||null,originalHash:original?.hash||null,signedId:signed?.id||null,signUrl:row.status==='gojus_released'?safeSignerUrl(row.signUrl):null};
+    return {id:row.id,batchId:a.batchId,name:a.name,conversationId:row.conversationId,status:row.status,originalId:original?.id||null,originalHash:original?.hash||null,signedId:signed?.id||null,sentAt:row.sentAt?.toISOString()||null,signUrl:row.status==='gojus_released'?safeSignerUrl(row.signUrl):null};
   }));
   return {enabled,items};
 }
@@ -185,4 +187,22 @@ export async function releaseSigning(scope:Scope,input:{batchId:string;approvals
     await tx.auditLog.create({data:{tenantId:scope.tenantId,userId:scope.userId,entityType:'lead',entityId:scope.leadId,action:'gojus.signing_links_released',metadata:{batchId:input.batchId,files:rows.map(r=>({id:r.id,hash:r.originalHash}))}}});
   });
   return signingView(scope);
+}
+
+export async function sendSigningLink(scope:Scope,id:string,revalidate:()=>Promise<boolean>){
+  if(!await signingEnabled(scope))throw new DraftError('not_ready');
+  const row=await contract(scope,id),a=await artifact(scope,id);
+  if(row.status!=='gojus_released'||!a.batchId||row.conversationId!==a.conversationId)throw new DraftError('invalid');
+  const current=await batch(scope,a.batchId);
+  if(!current.selected.some(d=>d.id===id))throw new DraftError('changed');
+  const approved=await prisma.auditLog.findFirst({where:{tenantId:scope.tenantId,entityType:'lead',entityId:scope.leadId,action:'gojus.signing_links_released',metadata:{path:['batchId'],equals:a.batchId}},select:{metadata:true}});
+  const approval=z.object({batchId:uuid,files:z.array(z.object({id:uuid,hash:hex})).min(1).max(6)}).safeParse(approved?.metadata);
+  const original=await storedPdf(scope,id,'original');
+  const state=await stateOf(scope,row);
+  if(!approval.success||!original||!approval.data.files.some(f=>f.id===id&&f.hash===original.hash)||state.status!=='pending'||!state.original||!state.signUrl||state.signUrl!==safeSignerUrl(row.signUrl)||sha(await readPdf(state.original))!==original.hash)throw new DraftError('changed');
+  if(!await revalidate()||!await signingEnabled(scope))throw new DraftError('changed');
+  const result=await enqueueAndDispatchWhatsAppTextMessage({tenantId:scope.tenantId,conversationId:row.conversationId,requestedByUserId:scope.userId,idempotencyKey:'gojus-reviewed-signing:'+id,text:'Olá! Confira o documento e, se estiver tudo correto, assine pelo link abaixo. Em caso de dúvida, fale com nossa equipe.\n\n'+state.signUrl});
+  if(result.status==='sent')await prisma.leadContract.updateMany({where:{id,tenantId:scope.tenantId,leadId:scope.leadId,status:'gojus_released',sentAt:null},data:{sentAt:new Date()}});
+  await prisma.auditLog.create({data:{tenantId:scope.tenantId,userId:scope.userId,entityType:'lead',entityId:scope.leadId,action:'gojus.signing_link_delivery',metadata:{draftId:id,status:result.status,messageId:result.messageId}}});
+  return {...await signingView(scope),delivery:result.status};
 }
