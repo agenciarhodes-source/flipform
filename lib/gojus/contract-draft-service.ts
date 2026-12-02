@@ -14,7 +14,7 @@ const ACTION='gojus.contract_draft_generated';
 const sha=(bytes:Uint8Array)=>createHash('sha256').update(bytes).digest('hex');
 const idPattern=/^[A-Za-z0-9_-]{1,100}$/;
 const artifactSchema=z.object({conversationId:z.string().regex(idPattern),templateId:z.string().regex(idPattern),name:z.string().min(1).max(90),bytes:z.number().int().positive().max(CLOSING_MAX_BYTES),sha256:z.string().regex(/^[a-f0-9]{64}$/),templateSha256:z.string().regex(/^[a-f0-9]{64}$/),expiresAt:z.string().datetime()}).strict();
-export const draftRequest=z.object({conversationId:z.string().regex(idPattern),situation:z.enum(['adult','minor','rogo']),templateIds:z.array(z.string().regex(idPattern)).min(1).max(6),values:z.record(z.string().max(500)),confirmed:z.literal(true)}).strict();
+export const draftRequest=z.object({conversationId:z.string().regex(idPattern),situation:z.enum(['adult','minor','rogo']),templateIds:z.array(z.string().regex(idPattern)).min(1).max(6),values:z.record(z.string(),z.string().max(500)),confirmed:z.literal(true)}).strict();
 type Scope={tenantId:string;leadId:string;userId:string};
 type DraftInput=z.infer<typeof draftRequest>;
 export class DraftError extends Error{constructor(public code:'not_ready'|'invalid'|'changed'|'unavailable'){super(code);}}
@@ -99,9 +99,9 @@ export async function generateContractDrafts(scope:Scope,input:DraftInput,revali
     if(!current||current.checklistId!==c.checklistId||current.revision!==c.revision||JSON.stringify(contractDraftPlan(latest.templates,c.checklistId,input.situation))!==JSON.stringify(plan))throw new DraftError('changed');
     // No PII values, credentials, storage links or raw documents in audit.
     await prisma.auditLog.createMany({data:rendered.map(f=>({id:f.id,tenantId:scope.tenantId,userId:scope.userId,entityType:'lead',entityId:scope.leadId,action:ACTION,metadata:{conversationId:c.conversationId,templateId:f.templateId,name:f.name,bytes:f.bytes.byteLength,sha256:f.sha256,templateSha256:f.templateSha256,expiresAt}}))});
-    return {drafts:await currentDrafts(scope)};
   }catch(error){
     await Promise.allSettled(uploaded.map(key=>deleteAttachmentObject(storage,{key})));
     throw error;
   }
+  return {drafts:await currentDrafts(scope)};
 }
