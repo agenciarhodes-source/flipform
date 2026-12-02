@@ -97,9 +97,9 @@ try{
   assert.equal((await runner.confirmRegistration(null)).state,'approval_required');
   assert.equal((await runner.confirmRegistration(approve(review))).state,'registered');
   assert.equal((await runner.prepareRegistration(registration)).state,'already_exists');
-  const process=await runner.prepareProcess({cpf,clientId:'QA-C-1',caseKey:'QA-CASE-1',summary:'Processo interno fictício QA'});
-  assert.equal(process.state,'review_required');
-  assert.equal((await runner.confirmProcess(approve(process))).state,'process_registered');
+  const processReview=await runner.prepareProcess({cpf,clientId:'QA-C-1',caseKey:'QA-CASE-1',summary:'Processo interno fictício QA'});
+  assert.equal(processReview.state,'review_required');
+  assert.equal((await runner.confirmProcess(approve(processReview))).state,'process_registered');
   assert.deepEqual(await runner.lookupProcess('QA-C-1','QA-CASE-1'),{state:'found',processId:'QA-P-1',status:'fixture_registered'});
   assert.equal((await runner.prepareProcess({cpf,clientId:'QA-C-1',caseKey:'QA-CASE-1',summary:'Processo interno fictício QA'})).state,'already_exists');
   assert.equal(await page.evaluate(async()=>{try{await fetch('https://blocked-fixture.invalid/probe');return false;}catch{return true;}}),true);
