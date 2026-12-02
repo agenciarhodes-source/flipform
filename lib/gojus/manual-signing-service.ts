@@ -80,9 +80,10 @@ async function keepPdf(scope:Scope,row:Awaited<ReturnType<typeof contract>>,kind
   if(prior){if(prior.hash!==hash||!await attachmentObjectExists(cfg,{key,sizeBytes:bytes.length}))throw new DraftError('changed');return prior;}
   // Never overwrite an existing ready object, even if its audit record is missing.
   const existing=await prisma.chatAttachment.findUnique({where:{id}});
-  if(existing&&(existing.tenantId!==scope.tenantId||existing.objectKey!==key||existing.conversationId!==row.conversationId||existing.status!=='pending'))throw new DraftError('changed');
-  if(!existing)await prisma.chatAttachment.create({data:{id,tenantId:scope.tenantId,conversationId:row.conversationId,sessionRef:'contract:'+row.id,clientMessageId:`gojus-signing:${row.id}:${kind}`,objectKey:key,name:(kind==='signed'?'Assinado':'Para conferência')+' - '+row.id.slice(0,8)+'.pdf',mimeType:'application/pdf',sizeBytes:bytes.length,status:'pending',expiresAt:new Date(Date.now()+RETENTION)}});
-  else if(existing.sizeBytes!==bytes.length)throw new DraftError('changed');
+  // An interrupted upload stays pending for manual reconciliation. No writer may
+  // overwrite a previous attempt, including one that has not yet committed.
+  if(existing)throw new DraftError('changed');
+  await prisma.chatAttachment.create({data:{id,tenantId:scope.tenantId,conversationId:row.conversationId,sessionRef:'contract:'+row.id,clientMessageId:`gojus-signing:${row.id}:${kind}`,objectKey:key,name:(kind==='signed'?'Assinado':'Para conferência')+' - '+row.id.slice(0,8)+'.pdf',mimeType:'application/pdf',sizeBytes:bytes.length,status:'pending',expiresAt:new Date(Date.now()+RETENTION)}});
   const uploaded=await fetch(createAttachmentUploadUrl(cfg,{key,contentType:'application/pdf',contentLength:bytes.length}),{method:'PUT',headers:{'Content-Type':'application/pdf','Content-Length':String(bytes.length)},body:bytes,redirect:'error',signal:AbortSignal.timeout(20000)});
   if(!uploaded.ok)throw new DraftError('unavailable');
   const saved=await readAttachmentObject(cfg,{key,maxBytes:MAX_SIGNING_PDF_BYTES});
@@ -178,7 +179,7 @@ export async function releaseSigning(scope:Scope,input:{batchId:string;approvals
   if(!releaseReady(rows)||!await revalidate()||!await signingEnabled(scope))throw new DraftError('changed');
   await prisma.$transaction(async tx=>{
     for(const row of rows){
-      const updated=await tx.leadContract.updateMany({where:{id:row.id,tenantId:scope.tenantId,leadId:scope.leadId,provider:MANUAL_PROVIDER,status:'gojus_review'},data:{status:'gojus_released',sentAt:new Date()}});
+      const updated=await tx.leadContract.updateMany({where:{id:row.id,tenantId:scope.tenantId,leadId:scope.leadId,provider:MANUAL_PROVIDER,status:'gojus_review'},data:{status:'gojus_released'}});
       if(updated.count!==1)throw new DraftError('changed');
     }
     await tx.auditLog.create({data:{tenantId:scope.tenantId,userId:scope.userId,entityType:'lead',entityId:scope.leadId,action:'gojus.signing_links_released',metadata:{batchId:input.batchId,files:rows.map(r=>({id:r.id,hash:r.originalHash}))}}});
