@@ -2,8 +2,9 @@
 import {useState} from 'react';
 import {Button,buttonVariants} from '@/components/ui/button';
 import {toast} from 'sonner';
+import {reviewedBatchApprovals} from '@/lib/gojus/manual-signing-rules';
 type Draft={id:string;name:string;conversationId:string;batchId?:string;situation?:string;expiresAt:string;createdAt:string};
-type Item={id:string;batchId:string;name:string;conversationId:string;status:string;originalId:string|null;originalHash:string|null;signedId:string|null;sentAt:string|null};
+type Item={id:string;batchId:string;expectedIds:string[];name:string;conversationId:string;status:string;originalId:string|null;originalHash:string|null;signedId:string|null;sentAt:string|null};
 export type SigningView={enabled:boolean;items:Item[];delivery?:string};
 const labels:Record<string,string>={gojus_creating:'Criação em andamento ou indeterminada',gojus_prepared:'Aguardando PDF convertido',gojus_review:'Aguardando aprovação do PDF',gojus_released:'Link liberado',gojus_signed:'Assinatura recebida — confira o PDF',gojus_refused:'Assinatura recusada',gojus_uncertain:'Resultado incerto — reconciliação manual obrigatória'};
 export function GoJusManualSigning({leadId,endpoint,drafts,view,onChange,busy,onBusy}:{leadId:string;endpoint:string;drafts:Draft[];view:SigningView;onChange:(view:SigningView)=>void;busy:boolean;onBusy:(v:boolean)=>void}){
@@ -29,14 +30,15 @@ export function GoJusManualSigning({leadId,endpoint,drafts,view,onChange,busy,on
     {batches.map(batchId=>{
       const docs=drafts.filter(d=>d.batchId===batchId);
       const items=view.items.filter(i=>i.batchId===batchId);
-      const ids=[...new Set([...docs.map(d=>d.id),...items.map(i=>i.id)])];
-      const ready=docs.length>0&&ids.length===docs.length&&docs.every(d=>{const i=items.find(i=>i.id===d.id);return i?.status==='gojus_review'&&i.originalHash&&checked[d.id]===i.originalHash;});
+      const expectedIds=items[0]?.expectedIds??docs.map(d=>d.id);
+      const ids=[...new Set([...expectedIds,...docs.map(d=>d.id),...items.map(i=>i.id)])];
+      const approvals=reviewedBatchApprovals(expectedIds,items,checked);
       return <div key={batchId} className="rounded border p-3 space-y-3">
-        <p className="text-sm font-medium">Conjunto {batchId.slice(0,8)} · {docs.length?new Date(docs[0]!.createdAt).toLocaleString('pt-BR'):'Rascunhos expirados'}</p>
+        <p className="text-sm font-medium">Conjunto {batchId.slice(0,8)} · {docs.length?new Date(docs[0]!.createdAt).toLocaleString('pt-BR'):'PDFs e registros preservados após expiração do Word'}</p>
         {ids.map(id=>{
           const d=docs.find(d=>d.id===id),i=items.find(i=>i.id===id);
           return <div key={id} className="border-b pb-3 space-y-2">
-            <p className="text-sm">{d?.name||i?.name}</p><p className="text-xs text-muted-foreground">{i?labels[i.status]||'Revisão necessária':'Ainda não preparado'}</p>
+            <p className="text-sm">{d?.name||i?.name}</p><p className="text-xs text-muted-foreground">{i?labels[i.status]||'Revisão necessária' :d?'Ainda não preparado':'Word expirado — reconciliação manual necessária'}</p>
             <div className="flex flex-wrap gap-2">
               {!i&&d&&<Button type="button" size="sm" disabled={busy} onClick={()=>{if(window.confirm('Conferiu o Word preenchido, o titular e a tese? A criação na ZapSign poderá consumir créditos e não pode ser repetida automaticamente.'))void act({action:'prepare',batchId,draftId:id,confirmed:true});}}>Preparar PDF para assinatura</Button>}
               {i&&['gojus_prepared','gojus_review','gojus_released'].includes(i.status)&&<Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>void act({action:'refresh',draftId:id})}>Consultar situação</Button>}
@@ -48,7 +50,7 @@ export function GoJusManualSigning({leadId,endpoint,drafts,view,onChange,busy,on
             {i?.status==='gojus_review'&&i.originalHash&&i.originalId&&<label className="flex items-start gap-2 text-sm"><input type="checkbox" disabled={busy} checked={checked[id]===i.originalHash} onChange={e=>setChecked(old=>({...old,[id]:e.target.checked?i.originalHash!:''}))}/>Conferi todas as páginas deste PDF e os campos e signatário estão corretos.</label>}
           </div>;
         })}
-        <Button type="button" size="sm" disabled={busy||!ready} onClick={()=>{if(window.confirm('Aprovar todos os PDFs deste conjunto e liberar os links? Nenhuma mensagem será enviada nesta ação.'))void act({action:'release',batchId,approvals:docs.map(d=>({draftId:d.id,hash:checked[d.id]})),confirmed:true});}}>Aprovar PDFs e liberar assinatura</Button>
+        <Button type="button" size="sm" disabled={busy||!approvals} onClick={()=>{if(approvals&&window.confirm('Aprovar todos os PDFs deste conjunto e liberar os links? Nenhuma mensagem será enviada nesta ação.'))void act({action:'release',batchId,approvals,confirmed:true});}}>Aprovar PDFs e liberar assinatura</Button>
       </div>;
     })}
     {error&&<p role="alert" className="text-sm text-red-600">{error} Recarregue para verificar o estado. Não recrie solicitações incertas.</p>}
