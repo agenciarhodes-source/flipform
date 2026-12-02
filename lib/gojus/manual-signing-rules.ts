@@ -19,11 +19,12 @@ export function signingDocState(body:unknown,id:string,token:string){
   const r=body as Record<string,unknown>;
   if(!tokenPattern.test(token)||r.token!==token||r.external_id!==id||!Array.isArray(r.signers)||r.signers.length!==1||!r.signers[0]||typeof r.signers[0]!=='object')return null;
   const signer=r.signers[0] as Record<string,unknown>;
+  if(typeof signer.name!=='string'||!signer.name.trim()||signer.name.length>500)return null;
   if(!['pending','signed','refused'].includes(String(r.status)))return null;
   const signUrl=safeSignerUrl(signer.sign_url);
   const original=safeSigningPdfUrl(r.original_file);
   const signed=safeSigningPdfUrl(r.signed_file);
-  return {status:r.status==='refused'||signer.status==='refused'?'refused':r.status==='signed'&&signer.status==='signed'?'signed':r.status==='pending'?'pending':'unknown',signUrl,original,signed};
+  return {status:r.status==='refused'||signer.status==='refused'?'refused':r.status==='signed'&&signer.status==='signed'?'signed':r.status==='pending'?'pending':'unknown',signUrl,original,signed,signerName:signer.name};
 }
 export function uploadBody(input:{id:string;name:string;signer:string;base64:string}){
   return {name:input.name.slice(0,100),base64_docx:input.base64,external_id:input.id,lang:'pt-br',disable_signer_emails:true,folder_path:'/flipform/gojus-manual/',signers:[{name:input.signer,lock_name:true,require_cpf:true,send_automatic_email:false,send_automatic_whatsapp:false,send_automatic_whatsapp_signed_file:false}]};
