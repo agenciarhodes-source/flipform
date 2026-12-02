@@ -59,7 +59,8 @@ export async function contractDocumentManifest(scope:Scope,conversationId:string
   const files=await prisma.chatAttachment.findMany({where:{tenantId:scope.tenantId,conversationId,clientMessageId:{in:selected},status:'ready',expiresAt:{gt:new Date()},createdAt:{gt:backupCutoff(new Date())}},select:{id:true,clientMessageId:true,objectKey:true,mimeType:true,sizeBytes:true}});
   if(files.length!==selected.length||new Set(files.map(f=>f.clientMessageId)).size!==selected.length||
     files.some(f=>f.objectKey!==`tenants/${scope.tenantId}/whatsapp/${f.id}`||!['application/pdf','image/jpeg','image/png'].includes(f.mimeType)||f.sizeBytes<=0))throw new DraftError('not_ready');
-  const ordered=selected.map((id,index)=>{const file=files.find(f=>f.clientMessageId===id)!;const item=checklist.items[index];const label=item&&typeof item==='object'&&!Array.isArray(item)&&typeof item.label==='string'?item.label.slice(0,120):'Documento '+(index+1);return {...file,label};});
+  const items=checklist.items;
+  const ordered=selected.map((id,index)=>{const file=files.find(f=>f.clientMessageId===id)!;const item=items[index];const label=item&&typeof item==='object'&&!Array.isArray(item)&&typeof item.label==='string'?item.label.slice(0,120):'Documento '+(index+1);return {...file,label};});
   return {files:ordered,fingerprint:createHash('sha256').update(JSON.stringify(ordered)).digest('hex')};
 }
 async function currentDrafts(scope:Scope){
