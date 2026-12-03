@@ -120,3 +120,16 @@ def test_shared_ai_query_slot_is_not_a_member_or_execution_endpoint():
     assert "gojus.ai_query_credential." in vault
     assert "tenantUser.create" not in vault and "user.create" not in vault
     assert "openCredential" not in vault and "fetch(" not in vault
+
+def test_query_vault_verification_never_launches_external_login():
+    route=read("app/api/integrations/gojus/query-vault/verify/route.ts")
+    helper=read("lib/gojus/query-credential-integrity.ts")
+    vault=read("lib/gojus/personal-account-vault.ts")
+    assert "withPermission('INTEGRATIONS_EDIT'" in route
+    assert "session.role!=='developer'" in route and "personalAccountsAuthorized(session)" in route
+    assert "await emptyPilotPost(req)" in route and "req.nextUrl.origin" in route
+    assert "externalLogin:false" in route and "private, no-store" in route
+    assert "openCredential" in helper and "queryVaultBinding" in helper
+    assert "):boolean" in helper and "fetch(" not in helper
+    assert "verifySavedQueryEnvelope" in vault and "integrity_verified" in vault
+    assert "fetch(" not in route and "Sandbox" not in route
