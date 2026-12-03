@@ -10,7 +10,7 @@ const workerHost=/^flip-browser-staging-[a-z0-9]+-agenciarhodes-2076s-projects\.
 const hex32=/^[a-f0-9]{32}$/;
 const hex64=/^[a-f0-9]{64}$/;
 const bearer=/^[A-Za-z0-9_-]{32,256}$/;
-const safeEqual=(a,b)=>typeof a==='string'&&typeof b==='string'&&a.length===b.length&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
+const safeEqual=(a,b)=>{if(typeof a!=='string'||typeof b!=='string')return false;const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&timingSafeEqual(x,y);};
 const keys=(v,expected)=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join(',')===expected;
 const keyBytes=key=>Buffer.from(key,'hex');
 const hmac=(key,domain,values)=>createHmac('sha256',keyBytes(key)).update(JSON.stringify([purpose,domain,...values])).digest('hex');
