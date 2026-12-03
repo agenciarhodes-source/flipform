@@ -14,6 +14,7 @@ export const CONNECTION_CATALOG: readonly CatalogApp[] = [
   {id:'agenda',label:'Agenda',glyph:'AG',tone:'blue',description:'Calendários e compromissos',premiumOnly:true},
   {id:'erp',label:'ERP e Financeiro',glyph:'ERP',tone:'green',description:'Pedidos, estoque e financeiro',premiumOnly:true},
   {id:'asaas',label:'Asaas',glyph:'A',tone:'blue',description:'Financeiro; piloto sandbox restrito',premiumOnly:true},
+  {id:'cessao-credit',label:'Cessão de Crédito',glyph:'CC',tone:'green',description:'Finanças Junqueira; propostas e listas mensais',anchor:'cessao-credit',premiumOnly:true},
   {id:'other',label:'Outros sistemas',glyph:'+',tone:'neutral',description:'Catálogo de futuras conexões por API',premiumOnly:true},
 ] as const;
 export const ICON_TONES: Readonly<Record<string,string>> = {
