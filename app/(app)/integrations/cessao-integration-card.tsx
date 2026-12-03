@@ -1,7 +1,8 @@
 'use client';
 import {useState} from 'react';
+import {CessaoBindingCard} from './cessao-binding-card';
 
-type Status={available:boolean;saved:boolean;conflict:boolean;updatedAt:string|null;testAvailable:boolean};
+type Status={available:boolean;saved:boolean;conflict:boolean;updatedAt:string|null;testAvailable:boolean;bindingAvailable:boolean};
 export function CessaoIntegrationCard({initial}:{initial:Status}){
   const [status,setStatus]=useState(initial);
   const [key,setKey]=useState('');
@@ -48,6 +49,7 @@ export function CessaoIntegrationCard({initial}:{initial:Status}){
     </form>}
     {status.saved&&<button className="rounded-md border px-4 py-2 disabled:opacity-50" type="button" disabled={!status.testAvailable||busy} onClick={()=>void testConnection()}>Testar conexão</button>}
     {message&&<p role="status" className="text-sm">{message}</p>}
-    <div className="border-t pt-4 space-y-2 text-sm"><h3 className="font-medium">Vinculação operacional — pendente</h3><p>Pipeline: Cessão de Crédito</p><p>Atendente responsável: não configurada</p><p>WhatsApp exclusivo: não configurado</p><p>Sincronização: bloqueada. Teste de conexão disponível apenas no ambiente de homologação autorizado.</p></div>
+    <CessaoBindingCard key={String(status.saved)} enabled={status.bindingAvailable&&status.saved&&!status.conflict&&!busy} />
+    <p className="text-sm text-muted-foreground">Sincronização bloqueada até homologação.</p>
   </section>;
 }
