@@ -28,6 +28,17 @@ export function GoJusIntegrationCard() {
     fetch('/api/integrations/gojus',{cache:'no-store'}).then(async r=>r.ok?await r.json():null).then(data=>{if(active)setStatus(data);}).catch(()=>{if(active)setStatus(null);});
     return()=>{active=false;};
   },[]);
+  async function verifyVault(){
+    if(busy||!status?.available||!status.queryAccount?.saved||status.queryAccount.status==='conflict')return;
+    setBusy(true);
+    try{
+      const res=await fetch('/api/integrations/gojus/query-vault/verify',{method:'POST',cache:'no-store'});
+      const data=await res.json();
+      if(!res.ok||data.ok!==true||data.externalLogin!==false)throw Error('Não foi possível validar o cofre.');
+      toast.success('Cofre validado. Nenhum login foi realizado no GoJus.');
+    }catch{toast.error('Não foi possível validar o cofre. Confira a autorização e tente novamente.');}
+    finally{setBusy(false);}
+  }
   async function act(action:'save'|'remove'){
     if(busy||!status?.available||!account||account.status==='conflict')return;
     if(action==='save'&&(!email.current?.value||!password.current?.value)){toast.error('Informe o e-mail e a senha da conta autorizada.');return;}
@@ -52,6 +63,7 @@ export function GoJusIntegrationCard() {
         <p className="text-xs text-muted-foreground">Uma conta para Helena e Camila, restrita ao escritório e destinada a consultas. Use preferencialmente um acesso GoJus dedicado, somente leitura. Execução e consultas reais ainda bloqueadas.</p>
         <div className="flex items-center justify-between gap-3 rounded-md border p-3">
           <div><p className="text-sm font-medium">{status.queryAccount.name}</p><p className="text-xs text-muted-foreground">{status.queryAccount.status==='conflict'?'Revisão necessária':status.queryAccount.saved?'Credencial salva — login não testado':'Sem credenciais'}</p></div>
+          {status.queryAccount.saved&&<Button type="button" size="sm" variant="outline" disabled={busy||!status.available||status.queryAccount.status==='conflict'} onClick={()=>void verifyVault()}>Validar cofre</Button>}
           <Button type="button" size="sm" variant={querySelected?'default':'outline'} disabled={busy} onClick={()=>{clear();setSelected('');setQuerySelected(true);}}>Configurar</Button>
         </div>
       </div>}
