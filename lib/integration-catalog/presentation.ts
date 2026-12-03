@@ -22,10 +22,10 @@ export function mergeCatalog(rows: readonly CatalogMetadata[]): PresentedApp[] {
   }
   return [...defaults.values()].sort((a,b)=>a.sortOrder-b.sortOrder || a.id.localeCompare(b.id));
 }
-export function visibleApps(apps: readonly PresentedApp[], planSlug:string|null, universal:boolean, inboxOnly:boolean) {
-  return apps.filter(a=> (!inboxOnly || a.id==='whatsapp') && (!a.premiumOnly || universal) &&
+export function visibleApps(apps: readonly PresentedApp[], planSlug:string|null, universal:boolean, inboxOnly:boolean, gojusQa=false) {
+  return apps.filter(a=> (!inboxOnly && gojusQa && planSlug==='gojus-qa' && a.id==='gojus') || ( (!inboxOnly || a.id==='whatsapp') && (!a.premiumOnly || universal) &&
     // Without a plan, retain only unmodified built-in legacy cards.
-    (planSlug ? a.planSlugs.includes(planSlug) : a.revision===0 && !a.premiumOnly));
+    (planSlug ? a.planSlugs.includes(planSlug) : a.revision===0 && !a.premiumOnly)));
 }
 export function iconUrl(app: Pick<CatalogMetadata,'id'|'iconDigest'|'revision'>) {
   return app.iconDigest ? '/api/integrations/catalog/icon/'+encodeURIComponent(app.id)+'?v='+app.revision : null;
