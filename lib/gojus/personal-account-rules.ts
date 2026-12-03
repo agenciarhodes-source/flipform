@@ -23,6 +23,17 @@ export function personalAccountConfig(env:Readonly<Record<string,string|undefine
   return env.VERCEL==='1'&&env.VERCEL_ENV==='production'&&/^flipform-staging-[a-z0-9]+-agenciarhodes-2076s-projects\.vercel\.app$/.test(env.VERCEL_URL||'')&&
     env.GOJUS_PERSONAL_ACCOUNTS_ENABLED==='1'&&env.FLIP_BROWSER_QA_ENABLED==='0'&&env.GOJUS_LOGIN_CONFIG_ENABLED==='0'&&env.GOJUS_LOGIN_TEST_ENABLED==='0'&&env.GOJUS_PILOT_FIXTURE_ENABLED==='0';
 }
+// Production allows credential management only, for exactly one explicitly approved tenant.
+export function personalProductionConfig(env:Readonly<Record<string,string|undefined>>,tenantId:string){
+  return env.VERCEL==='1'&&env.VERCEL_ENV==='production'&&/^flipform-[a-z0-9]+-agenciarhodes-2076s-projects\.vercel\.app$/.test(env.VERCEL_URL||'')&&
+    /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(tenantId)&&env.GOJUS_PERSONAL_ACCOUNTS_PRODUCTION_TENANT_ID===tenantId&&
+    env.GOJUS_PERSONAL_ACCOUNTS_PRODUCTION_ENABLED==='1'&&env.GOJUS_PERSONAL_ACCOUNTS_ENABLED!=='1'&&env.FLIP_BROWSER_QA_ENABLED==='0'&&env.GOJUS_LOGIN_CONFIG_ENABLED==='0'&&env.GOJUS_LOGIN_TEST_ENABLED==='0'&&env.GOJUS_PILOT_FIXTURE_ENABLED==='0';
+}
+export function personalAccountEntitlement(env:Readonly<Record<string,string|undefined>>,tenantId:string){
+  if(personalAccountConfig(env))return 'gojus_robot' as const;
+  if(personalProductionConfig(env,tenantId))return 'gojus_personal_accounts' as const;
+  return null;
+}
 export function accountMutation(input:unknown){
   if(!input||typeof input!=='object'||Array.isArray(input))return null;
   const b=input as Record<string,unknown>;
