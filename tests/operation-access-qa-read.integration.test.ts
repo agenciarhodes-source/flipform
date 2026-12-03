@@ -3,7 +3,8 @@ import test from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { readOperationResource } from '../lib/operation-access/qa-read';
-import { isDisposableOperationDb, operationQaAllowed, operationQaApiPermitted, parseOperationReadQuery } from '../lib/operation-access/qa-read-policy';
+import { readOperationMetrics } from '../lib/operation-access/qa-metrics';
+import { isDisposableOperationDb, operationQaAllowed, operationQaApiPermitted, operationQaRequestPermitted, parseOperationReadQuery } from '../lib/operation-access/qa-read-policy';
 
 test('QA route rejects hosted, nonlocal database, and arbitrary query scope', () => {
   const url = 'postgresql://postgres:postgres@127.0.0.1:5432/flipform_ci?schema=public';
@@ -72,10 +73,21 @@ test('PostgreSQL: reserved pipeline, ownership, direct IDs, number pairing, revo
       assert.deepEqual(await ids(credit,'conversations'),[cc.id]);
       assert.deepEqual(await ids(sales,'conversations',cc.id),[]);
       for (const chat of [cross,direct,legacy]) assert.deepEqual(await ids(credit,'conversations',chat.id),[]);
+      await tx.lead.update({where:{id:cl.id},data:{status:'won'}});
+      const ownerMetrics=await readOperationMetrics(tx,owner);
+      assert.equal(ownerMetrics?.totalLeads,3);
+      assert.equal(ownerMetrics?.pipelines.find(p=>p.pipelineId===sp.id)?.total,2);
+      assert.equal(ownerMetrics?.pipelines.find(p=>p.pipelineId===cp.id)?.won,1);
+      const salesMetrics=await readOperationMetrics(tx,sales);
+      assert.deepEqual(salesMetrics?.pipelines,[{pipelineId:sp.id,name:'Sales',total:1,open:1,won:0,lost:0}]);
+      const creditMetrics=await readOperationMetrics(tx,credit);
+      assert.deepEqual(creditMetrics?.pipelines,[{pipelineId:cp.id,name:'Credit',total:1,open:0,won:1,lost:0}]);
+      assert.equal(creditMetrics?.totalLeads,1);
       await tx.operationMemberGrant.update({where:{tenantId_membershipId_pipelineId:{tenantId:a.id,membershipId:credit.id,pipelineId:cp.id}},data:{revokedAt:new Date()}});
       assert.equal(await ids(credit,'pipelines'),null);
       assert.equal(await ids(credit,'leads'),null);
       assert.equal(await ids(credit,'conversations'),null);
+      assert.equal(await readOperationMetrics(tx,credit),null);
       throw rollback;
     },{timeout:30000});
   } catch (e) {
@@ -97,4 +109,22 @@ test('QA session wrapper fence permits only reviewed exact GET routes', () => {
   assert.equal(operationQaApiPermitted({...env,DIRECT_URL:'postgresql://postgres:x@remote:5432/flipform_ci'},'localhost','GET','/api/leads'),false);
   assert.equal(operationQaApiPermitted({...env,CC02_OPERATION_QA_ENABLED:'0'},'localhost','POST','/api/leads'),true);
   assert.equal(operationQaApiPermitted({...env,VERCEL:'1'},'example.invalid','POST','/api/leads'),true);
+});
+
+test('QA HTTP perimeter allows only exact synthetic GET endpoints',()=>{
+  const url='postgresql://postgres:postgres@127.0.0.1:5432/flipform_ci?schema=public';
+  const env={CI:'true',CC02_OPERATION_QA_ENABLED:'1',DATABASE_URL:url,DIRECT_URL:url};
+  for(const path of ['/api/operation-access/qa/read','/api/operation-access/qa/metrics']){
+    assert.equal(operationQaRequestPermitted(env,'localhost','GET',path),true);
+    assert.equal(operationQaApiPermitted(env,'localhost','GET',path),true);
+    assert.equal(operationQaRequestPermitted(env,'localhost','POST',path),false);
+    assert.equal(operationQaRequestPermitted(env,'localhost','GET',path+'/'),false);
+  }
+  for(const path of ['/dashboard','/kanban','/api/dashboard','/api/leads','/api/leads/export','/api/leads/id-1','/api/inbox/conversations','/api/v1/leads','/api/webhooks/whatsapp','/api/auth/login','/admin','/integrations']){
+    assert.equal(operationQaRequestPermitted(env,'localhost','GET',path),false);
+  }
+  assert.equal(operationQaRequestPermitted(env,'example.invalid','GET','/api/operation-access/qa/read'),false);
+  assert.equal(operationQaRequestPermitted({...env,DIRECT_URL:undefined},'localhost','GET','/api/operation-access/qa/read'),false);
+  assert.equal(operationQaRequestPermitted({...env,CC02_OPERATION_QA_ENABLED:'0'},'localhost','POST','/api/leads'),true);
+  assert.equal(operationQaRequestPermitted({...env,VERCEL:'1'},'example.invalid','GET','/dashboard'),true);
 });
