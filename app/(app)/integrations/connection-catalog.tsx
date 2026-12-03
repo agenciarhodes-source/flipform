@@ -44,6 +44,7 @@ export function ConnectionCatalog({ apps, catalogAvailable, planSlug, universal,
         const info = app.id === 'whatsapp' ? savedStatus(status.whatsapp) : app.id === 'instagram' ? savedStatus(status.instagram) :
           app.id === 'meta-ads' ? savedStatus(status.meta) : app.id === 'google-ads' ? 'Configuração de conversões disponível' :
           app.id === 'gojus' && gojus ? 'Contas individuais; login automático sujeito à homologação' :
+          app.id === 'cessao-credit' ? 'Configuração técnica; sincronização bloqueada' :
           app.id === 'asaas' && sandbox ? 'Somente ambiente de testes' : 'Conector ainda não homologado';
         return <Link key={app.id} href={'/integrations?app='+encodeURIComponent(app.id)} className="rounded-xl border bg-card p-4 flex flex-col gap-3 transition-colors hover:border-primary hover:bg-accent/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <div className="flex items-center gap-3"><CatalogAppIcon app={app}/><div><h3 className="font-semibold text-sm">{app.label}</h3><p className="text-xs text-muted-foreground">{app.description}</p></div></div>
