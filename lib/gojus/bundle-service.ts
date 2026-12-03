@@ -8,6 +8,7 @@ import {createAttachmentDownloadUrl,deleteAttachmentObject,presignS3Url,resolveA
 import {planGoJusBundle,type BundleFile} from './pre-registration-rules';
 import {selectLatestCaseFiles,GOJUS_OUTPUT_LIMIT,GOJUS_INPUT_LIMIT} from './bundle-selection';
 import {trustedPdfEndpoint,trustedPdfHeaders} from './worker-transport';
+import {MANUAL_PROVIDER} from './manual-signing-rules';
 
 type Identity={tenantId:string;leadId:string;conversationId:string};
 export class GoJusBundleError extends Error{
@@ -26,6 +27,7 @@ async function selectManifest(input:Identity){
   if(!await tenantHasFeature(input.tenantId,'gojus_sheet')||!await tenantHasFeature(input.tenantId,'closing_signed_check'))throw new GoJusBundleError('disabled');
   const conversation=await prisma.conversation.findFirst({where:{id:input.conversationId,tenantId:input.tenantId,leadId:input.leadId,channel:'whatsapp'},select:{id:true}});
   if(!conversation)throw new GoJusBundleError('incomplete');
+  if(await prisma.leadContract.findFirst({where:{tenantId:input.tenantId,leadId:input.leadId,conversationId:input.conversationId,provider:MANUAL_PROVIDER},select:{id:true}}))throw new GoJusBundleError('incomplete');
   const review=await signedClosingReview(input.tenantId,input.conversationId);
   if(!review?.complete||!review.modeApproved)throw new GoJusBundleError('incomplete');
   const signedIds=review.items.flatMap(i=>i.status==='received'&&i.messageId?[i.messageId]:[]);
@@ -68,17 +70,23 @@ async function boundedJson(response:Response){
   finally{await reader.cancel().catch(()=>undefined);}
   return JSON.parse(Buffer.concat(chunks,length).toString('utf8'));
 }
+type RenderManifest={ordered:readonly {objectKey:string;mimeType:string;sizeBytes:number;sha256?:string}[];fingerprint:string};
 export async function generateGoJusPdf(input:Identity,oidcToken:string|null){
+  return renderGoJusPdf(input,oidcToken,()=>selectManifest(input));
+}
+// The resolver is server-only and never constructed from client URLs or file IDs.
+export async function renderGoJusPdf(input:Identity,oidcToken:string|null,resolveManifest:()=>Promise<RenderManifest>,reviewed=false){
   const worker=workerConfig();const storage=resolveAttachmentStorage();
   if(!worker||!storage.ready)throw new GoJusBundleError('unavailable');
   const headers=trustedPdfHeaders({workerToken:worker.token,oidcToken,vercelRuntime:process.env.VERCEL==='1'});
   if(!headers)throw new GoJusBundleError('unavailable');
-  const manifest=await selectManifest(input);
+  const manifest=await resolveManifest();
+  if(reviewed&&manifest.ordered.some(a=>!a.sha256||!/^[a-f0-9]{64}$/.test(a.sha256)))throw new GoJusBundleError('incomplete');
   const signal=AbortSignal.timeout(100_000);
   const key=`flip-pdf-temp/${input.tenantId}/${randomUUID()}.pdf`;
-  const files=manifest.ordered.map(a=>({url:signedUrl(storage.config,'GET',a.objectKey),mime:a.mimeType,size:a.sizeBytes}));
+  const files=manifest.ordered.map(a=>({url:signedUrl(storage.config,'GET',a.objectKey),mime:a.mimeType,size:a.sizeBytes,...(a.sha256?{sha256:a.sha256}:{})}));
   try{
-    const response=await fetch(worker.url,{method:'POST',headers,body:JSON.stringify({tenantId:input.tenantId,files,outputUrl:signedUrl(storage.config,'PUT',key)}),cache:'no-store',redirect:'error',signal});
+    const response=await fetch(worker.url,{method:'POST',headers,body:JSON.stringify({tenantId:input.tenantId,files,outputUrl:signedUrl(storage.config,'PUT',key),...(reviewed?{reviewed:true}:{})}),cache:'no-store',redirect:'error',signal});
     if(response.status===413)throw new GoJusBundleError('too_large');
     const result=await boundedJson(response);
     if(typeof result?.sha256!=='string'||!/^[a-f0-9]{64}$/.test(result.sha256)||!Number.isSafeInteger(result.size)||result.size<=0||result.size>GOJUS_OUTPUT_LIMIT||!Number.isSafeInteger(result.pages)||result.pages<1||result.pages>120)throw new GoJusBundleError('unavailable');
@@ -92,9 +100,9 @@ export async function generateGoJusPdf(input:Identity,oidcToken:string|null){
     try{while(true){const chunk=await reader.read();if(chunk.done)break;size+=chunk.value.byteLength;if(size>result.size||size>GOJUS_OUTPUT_LIMIT)throw new GoJusBundleError('unavailable');if(prefix.length<5)prefix=Buffer.concat([prefix,Buffer.from(chunk.value.subarray(0,5-prefix.length))]);digest.update(chunk.value);}}
     finally{await reader.cancel().catch(()=>undefined);}
     if(size!==result.size||!prefix.equals(Buffer.from('%PDF-'))||digest.digest('hex')!==result.sha256)throw new GoJusBundleError('unavailable');
-    const current=await selectManifest(input);
+    const current=await resolveManifest();
     if(current.fingerprint!==manifest.fingerprint)throw new GoJusBundleError('changed');
-    return {url:createAttachmentDownloadUrl(storage.config,{key,downloadName:'documentacao_completa.pdf'}),hash:result.sha256 as string,count:manifest.ordered.length};
+    return {url:createAttachmentDownloadUrl(storage.config,{key,downloadName:'documentacao_completa.pdf'}),hash:result.sha256 as string,count:manifest.ordered.length,key,size:result.size as number,pages:result.pages as number};
   }catch(error){
     // Best-effort cleanup, with independently verified R2 lifecycle as a backstop.
     await deleteAttachmentObject(storage.config,{key,fetchImpl:(url,init)=>fetch(url,{...init,redirect:'error',signal:AbortSignal.timeout(5000)})}).catch(()=>undefined);

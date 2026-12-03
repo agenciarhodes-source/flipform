@@ -102,3 +102,51 @@ def test_r2_qa_isolated_bucket_scope_and_fixture():
     assert fake.uploaded.startswith(b"%PDF-")
     with pytest.raises(ValueError):worker.process_qa(manifest,env,Fake(b"x"*len(fixture)))
     with pytest.raises(ValueError):worker.process_qa(dict(manifest,outputUrl=target.replace("/flip-pdf-qa/","/flipform-anexos/")),env,fake)
+
+
+def test_reviewed_manifest_requires_explicit_gate_exact_hashes_and_scoped_contract_inputs():
+    env=dict(ENV,GOJUS_REVIEWED_BUNDLE_ENABLED="1")
+    from pypdf import PdfWriter
+    b=BytesIO()
+    writer=PdfWriter()
+    writer.add_blank_page(width=100,height=150)
+    writer.write(b)
+    signed=b.getvalue()
+    b=BytesIO()
+    Image.new("RGB",(100,150),"white").save(b,"PNG")
+    image=b.getvalue()
+    source=url("tenants/a/whatsapp/id")
+    contract=url("tenants/a/contracts/signed-id")
+    target=url("flip-pdf-temp/a/12345678-1234-4234-8234-123456789abc.pdf",True)
+    inputs={source:image,contract:signed}
+    files=[{"url":source,"mime":"image/png","size":len(image),"sha256":sha256(image).hexdigest()},
+           {"url":contract,"mime":"application/pdf","size":len(signed),"sha256":sha256(signed).hexdigest()}]
+    manifest={"tenantId":"a","files":files,"outputUrl":target,"reviewed":True}
+    assert not worker.valid_url(contract,"a",False,ENV)
+    assert not worker.valid_url(contract,"b",False,env,True)
+    assert not worker.valid_url(contract,"a",True,env,True)
+    class Response(BytesIO):
+        def __init__(self,data):
+            super().__init__(data)
+            self.status=200
+            self.headers={"Content-Length":str(len(data))}
+    class Fake:
+        uploaded=None
+        def open(self,request,timeout):
+            if request.get_method()=="GET":
+                return Response(inputs[request.full_url])
+            assert request.full_url==target and request.get_method()=="PUT"
+            self.uploaded=request.data
+            return Response(b"")
+    fake=Fake()
+    result=worker.process(manifest,env,fake)
+    assert result["pages"]==2 and result["sha256"]==sha256(fake.uploaded).hexdigest()
+    with pytest.raises(ValueError):worker.validate_manifest(manifest,ENV)
+    with pytest.raises(ValueError):worker.validate_manifest(dict(manifest,reviewed=False),env)
+    with pytest.raises(ValueError):worker.validate_manifest(dict(manifest,files=[files[0],dict(files[1],mime="image/png")]),env)
+    with pytest.raises(ValueError):worker.validate_manifest(dict(manifest,files=[files[0],dict(files[1],url=url("tenants/b/contracts/signed-id"))]),env)
+    with pytest.raises(ValueError):worker.validate_manifest(dict(manifest,files=[files[0],dict(files[1],sha256="bad")]),env)
+    wrong=dict(manifest,files=[files[0],dict(files[1],sha256="0"*64)])
+    blocked=Fake()
+    with pytest.raises(ValueError):worker.process(wrong,env,blocked)
+    assert blocked.uploaded is None
