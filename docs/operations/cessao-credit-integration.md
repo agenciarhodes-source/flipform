@@ -1,0 +1,38 @@
+# Cessão de Crédito — plano de integração e gates (2026-12-03)
+
+Estado: PR CC-01 parcial / NO-GO para runtime. Base: guia Finanças Junqueira API 1.0.0 de 27/11/2026. Sem credenciais, dados de clientes ou respostas reais neste repositório.
+
+## Contrato e decisões
+- Base HTTPS fixa: https://financas.junqueiraadv.online/api/cessao/v1; OpenAPI em /api/cessao/v1/openapi.json. Apenas servidor; X-API-Key guardada no cofre por tenant/conexão. Sem chamadas de browser, redirecionamento ou URL arbitrária.
+- Chave atual read/export; write indisponível (403). Seis abas autorizadas na emissão; novas abas requerem liberação externa. Validade 27/11/2027 conforme guia, verificar /me. Solicitar autorização permanente limitada a novas abas da operação ou processo operacional de liberação mensal; nunca presumir acesso.
+- GET /me, /abas, /situacoes, /casos?aba=...&pagina=...&limite=100&alterado_desde=...; detalhes /casos/{id}, minutas e contratos assinados (metadados, não arquivo assinado). Exportação operacional não inclui valores; não é fonte para importação.
+- Quotas 120/min, 5000/dia São Paulo; limitar por conexão, backoff e Retry-After; bloquear 401/403; 404 não é exclusão, pode ser revogação de aba. 502/503/504 retry limitado; X-Request-Id para diagnóstico sem payload, segredo ou PII.
+- Validar OpenAPI e exemplos sintéticos reais homologados antes do runtime: tipos, nulabilidade, estabilidade de IDs, revisão, índices de ofertas, ordenação/paginação e cursor. Não assumir posição da oferta selecionada. Não extrapolar significado de repasse, contrato, PIX ou aceite.
+- O código CC-01 é somente helpers puros e fixtures sintéticas, não um conector funcional. Não contém HTTP, RBAC, cofre, persistência, interface, migração, cron nem importação.
+
+## CC-02: isolamento antes de importar
+- Reusar Pipeline, PipelineStage, Lead, Conversation.whatsappConnectionId e number-access-rules. Escopo explícito de membership por pipeline e canais/números, deny-by-default para atendente restrito, sem fallback legado, inclusive conversas sem lead. Dono vê as operações do tenant; Desenvolvedor configura integrações com autorização já existente.
+- Verificar servidor para listagem, leitura por ID, pesquisa, escrita, movimentos, contatos, exportação, anexos, tarefas, notificações, métricas, IA, webhooks, inbox e envio. Instagram proibido para atendente de cessão. Deduplicação de contato nunca deve cruzar pipelines ou números. Revalidar membership ativa e revogação; bloquear vazamento por contagens.
+- Pipeline único Cessão de Crédito, configurável e sem criar um novo por mês. Etapas: novo lead, em atendimento, proposta enviada, aceitou proposta, contrato enviado, contrato assinado, pagamento realizado, rejeitou proposta (saída alternativa). Não alterar pipeline existente nem mover leads comerciais.
+- Testes de duas operações no mesmo tenant e outro tenant, acesso direto por ID, números, Direct, revogação, métricas e envio. Dados reais proibidos até aceite.
+
+## CC-03: configuração e sincronização somente leitura
+- Integrações > Cessão de Crédito: Desenvolvedor autorizado dentro da Junqueira, conexão desativada por padrão, testar /me no staging autorizado, seleção de abas, pipeline, atendente ativa e número exclusivo, prévia e importação histórica sob aprovação. Cofre reutilizado e segregado, transporte homologado com egress fixo, TLS, limites de tempo e tamanho, sem resposta bruta no frontend.
+- Identidade externa tenant + conexão + caso; preservar aba, revisão e dados de origem necessários. Confirmar estabilidade global do id; se escopo por aba, chave inclui aba. Nunca deduplicar operação por CPF/telefone isolado, nem juntar automaticamente casos de abas diferentes. Detectar possíveis duplicidades para revisão humana.
+- Paginar todas as fichas, inclusive aceitas/rejeitadas, prévia inicial por abas autorizadas; histórico não dispara mensagem nem altera funil de vendas. Descoberta de novas abas autorizadas; usar checkpoint por aba, overlap inicial de 60s ajustável, revisão monotônica, reconciliação periódica, lock distribuído, upsert transacional, idempotência e checkpoint só após todas as páginas commitadas. Se paginação instável, exigir snapshot estável do fornecedor ou reconciliação adicional antes de avançar. Não apagar por ausência ou 404.
+- Cadência proposta 5 min, orçamento conservador por conexão; usar apenas scheduler já homologado e controle distribuído, nada em produção neste PR. Logs de contagem e IDs técnicos, sem CPF, chave PIX, dados de contrato, telefone ou corpos.
+- Dados mínimos, acesso sensível, retenção e auditoria; não copiar source_data.source inteiro. Ofertas em centavos; preservar valores e escolha histórica. Finanças é fonte de verdade financeira; estágio inicial segundo catálogo de situações homologado e evidências. Conflitos de estado local/remoto visíveis para humano; não sobrescrever atendimento local automaticamente.
+
+## CC-04: atendimento e métricas
+- Inbox no WhatsApp exclusivo; regras de entrada/saída, templates aprovados quando exigidos, consentimento e opt-out, sem disparos automáticos na importação. Exibir ficha ao lado da conversa, ofertas aprovadas, escolha registrada, evidência de aceite, notas, tarefas e contrato com acesso controlado. Atendimento humano, IA OFF. Ligação somente após homologar canal existente; não prometer WhatsApp calling sem capacidade confirmada.
+- Dono: filtro todos/vendas/cessão, coorte de importação e mês de evento separados, totais, contato, proposta, aceite, rejeição, assinatura, pagamento, conversão, tempo de resposta, produtividade por atendente. Atendente somente seus resultados.
+- RPV total, parte do cliente, valor nominal adquirido, adiantamento/pagamento, diferença bruta estimada, recebimento efetivo e receita/lucro reconhecidos separados. Não preencher saleValueCents com RPV ou oferta nem somar capital a honorários. Definição contábil e fonte de recebimentos/custos/repasse a aprovar pelo financeiro. Reconciliar e deduplicar por caso/evento. Sem inventar RPV total a partir de base_cents.
+- Contrato assinado exige evidência apropriada; metadados não substituem documento assinado. PIX recebido como informação não prova repasse; repasse anterior à cessão não prova pagamento da cessão. Não inferir estado com rótulo textual sozinho.
+
+## CC-05: escrita e operação integral
+- Solicitar chave separada de escrita com menor privilégio e documentação oficial de rotas, campos, revisão otimista, idempotência e erros. Propor endpoints de aceite, proposta escolhida, situação, contato e notas, minuta, assinatura se autorizados. Não inventar endpoints nem testar escrita em produção. Caso conflito de revisão, bloquear e reconciliar; outbox auditável, sem repetição cega de operações não idempotentes.
+- Sem autorização de pagamentos pela atendente ou IA. Financeiro confirma pagamento e reconcilia. A chave de leitura não permite registrar decisões no sistema externo; enquanto isso, operação de escrita necessita conciliação humana e estado local separado.
+- Futuro agente IA: somente sugestões inicialmente, sem mover etapas, negociação fora da política, assinatura, promessa ou pagamento autônomo; aprovações e revisão jurídica/financeira. Validação de conformidade antes de automação de oferta e uso de dados.
+
+## Gates gerais
+PR00 manutenção continua vigente; alterações aditivas, staging separado, CI existente, nenhum merge automático, dados sintéticos, backup/rehearsal de migração quando necessário, feature flag OFF, release explícito após homologação. CC-01 não altera dados, não configura WhatsApp, não cria pipeline e não ativa API. Não habilitar produção, pagar, enviar mensagens, armazenar segredos nem efetuar chamadas reais a partir deste PR.
