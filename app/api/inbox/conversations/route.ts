@@ -3,6 +3,8 @@ import { messagingPlanRequired, tenantHasMessagingPlan } from '@/lib/billing/pla
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { withPermission } from '@/lib/rbac-server';
+import { operationListScope, operationNumberVisible } from '@/lib/operation-access/route-scope';
+import { operationConversationWhere } from '@/lib/operation-access/policy';
 import { getInboxConversationWhere, withInboxScope } from '@/lib/inbox/access';
 import { isWhatsAppAiEnabledForTenant, whatsAppAiAudience } from '@/lib/whatsapp-ai/pause';
 import { instagramAiAudience, isInstagramAiEnabledForTenant } from '@/lib/instagram-ai/audience';
@@ -26,6 +28,8 @@ export const GET = withPermission('INBOX_VIEW', async (req: NextRequest, session
   const rawNumber = url.searchParams.get('number')?.trim() || '';
 
   // Several WhatsApp numbers: the ones this person sees, by name, for the filter and the badge.
+  const operationScope = await operationListScope(session, req.nextUrl.hostname);
+  if (operationScope?.kind === 'deny') return NextResponse.json({ error: 'Acesso não autorizado.' }, { status: 403 });
   const scope = await withInboxScope(session);
   const [connectedNumbers, legacyNumberId] = await Promise.all([
     prisma.tenantWhatsAppConnection.findMany({
@@ -36,7 +40,7 @@ export const GET = withPermission('INBOX_VIEW', async (req: NextRequest, session
     legacyWhatsAppNumberId(session.tenantId),
   ]);
   const visibleNumbers = connectedNumbers
-    .filter((number) => mayUseNumber(scope.numberScope, { channel: 'whatsapp', whatsappConnectionId: number.id }))
+    .filter((number) => mayUseNumber(scope.numberScope, { channel: 'whatsapp', whatsappConnectionId: number.id }) && operationNumberVisible(operationScope, number.id))
     .map((number) => ({ id: number.id, name: numberDisplayName(number) }));
   const numberName = new Map(visibleNumbers.map((number) => [number.id, number.name]));
   const filterNumber = visibleNumbers.some((number) => number.id === rawNumber) ? rawNumber : '';
@@ -44,6 +48,7 @@ export const GET = withPermission('INBOX_VIEW', async (req: NextRequest, session
   const where: Prisma.ConversationWhereInput = {
     AND: [
       getInboxConversationWhere(scope),
+      ...(operationScope ? [operationConversationWhere(operationScope)] : []),
       {
         provider: 'meta',
         channel: filterNumber
@@ -95,6 +100,7 @@ export const GET = withPermission('INBOX_VIEW', async (req: NextRequest, session
 
   const whatsappAi = await isWhatsAppAiEnabledForTenant(session.tenantId);
   const instagramAi = await isInstagramAiEnabledForTenant(session.tenantId);
+  if (operationScope?.kind === 'restricted') return NextResponse.json({ conversations: baseConversations.map(c => ({ ...c, messages: [], aiActive: false })), whatsappAi: { enabled: false }, instagramAi: { enabled: false }, numbers }, { headers: { 'Cache-Control': 'no-store' } });
   if (baseConversations.length === 0) {
     return NextResponse.json({ conversations: [], whatsappAi, instagramAi, numbers });
   }
