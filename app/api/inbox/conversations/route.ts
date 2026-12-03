@@ -99,10 +99,12 @@ export const GET = withPermission('INBOX_VIEW', async (req: NextRequest, session
     },
   });
 
+  const restrictedOperation = operationScope?.kind === 'restricted';
   const whatsappAi = await isWhatsAppAiEnabledForTenant(session.tenantId);
   const instagramAi = await isInstagramAiEnabledForTenant(session.tenantId);
   if (baseConversations.length === 0) {
-    return NextResponse.json({ conversations: [], whatsappAi: operationScope?.kind === 'restricted' ? { enabled: false } : whatsappAi, instagramAi: operationScope?.kind === 'restricted' ? { enabled: false } : instagramAi, numbers });
+    if (restrictedOperation) return NextResponse.json({ conversations: [], whatsappAi: { enabled: false }, instagramAi: { enabled: false }, numbers });
+    return NextResponse.json({ conversations: [], whatsappAi, instagramAi, numbers });
   }
 
   const conversationIds = baseConversations.map((conversation) => conversation.id);
@@ -178,8 +180,8 @@ export const GET = withPermission('INBOX_VIEW', async (req: NextRequest, session
     ? await prisma.user.findMany({ where: { id: { in: pauserIds } }, select: { id: true, name: true } })
     : [];
   const pauserName = new Map(pausers.map((user) => [user.id, user.name]));
-  const aiAnswers = whatsappAi.enabled ? await whatsAppAiAudience(session.tenantId) : () => false;
-  const instagramAiAnswers = instagramAi.enabled ? await instagramAiAudience(session.tenantId) : () => false;
+  const aiAnswers = !restrictedOperation && whatsappAi.enabled ? await whatsAppAiAudience(session.tenantId) : () => false;
+  const instagramAiAnswers = !restrictedOperation && instagramAi.enabled ? await instagramAiAudience(session.tenantId) : () => false;
 
   const conversations = baseConversations.map((conversation) => {
     const messageId = latestMessageIdByConversation.get(conversation.id);
@@ -188,7 +190,7 @@ export const GET = withPermission('INBOX_VIEW', async (req: NextRequest, session
       ...conversation,
       aiPausedByName: conversation.aiPausedBy ? pauserName.get(conversation.aiPausedBy) || null : null,
       // False when the AI is off for this contact (only test numbers, or switched off): the team attends.
-      aiActive: operationScope?.kind === 'restricted' ? false : conversation.channel === 'whatsapp'
+      aiActive: conversation.channel === 'whatsapp'
         ? aiAnswers(conversation.externalContactIdentity.externalUserId)
         : conversation.channel === 'instagram' && instagramAiAnswers(conversation.externalContactIdentity.username),
       messages: message ? [message] : [],
@@ -199,5 +201,6 @@ export const GET = withPermission('INBOX_VIEW', async (req: NextRequest, session
     };
   });
 
-  return NextResponse.json({ conversations, whatsappAi: operationScope?.kind === 'restricted' ? { enabled: false } : whatsappAi, instagramAi: operationScope?.kind === 'restricted' ? { enabled: false } : instagramAi, numbers });
+  if (restrictedOperation) return NextResponse.json({ conversations, whatsappAi: { enabled: false }, instagramAi: { enabled: false }, numbers });
+  return NextResponse.json({ conversations, whatsappAi, instagramAi, numbers });
 });
