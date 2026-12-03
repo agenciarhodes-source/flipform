@@ -1,3 +1,5 @@
+import { operationListScope } from '@/lib/operation-access/route-scope';
+import { operationLeadWhere } from '@/lib/operation-access/policy';
 import { leadIdsByCpf } from '@/lib/leads/cpf';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
@@ -35,7 +37,10 @@ export const GET = withPermission('LEADS_VIEW', async (req, session) => {
     return NextResponse.json({ error: 'Base do filtro inválida.' }, { status: 400 });
   }
 
+  const operationScope = await operationListScope(session, req.nextUrl.hostname);
+  if (operationScope?.kind === 'deny') return NextResponse.json({ error: 'Acesso não autorizado.' }, { status: 403 });
   const where: any = { tenantId: session.tenantId, ...getLeadScopeForRole(session) };
+  if (operationScope) where.AND = [operationLeadWhere(operationScope)];
   // "Atendente" filter of the Kanban: owners, admins and managers only (an attendant always sees
   // only their own leads). "none" means the leads without anyone responsible.
   const assignee = searchParams.get('assignedTo');
