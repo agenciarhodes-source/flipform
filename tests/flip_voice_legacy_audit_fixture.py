@@ -98,11 +98,29 @@ OPERATION_MODELS = {
   @@map("operation_member_grants")
 }""",
 }
+# CC-03D: explicitly reviewed draft shape for historical test projection only.
+# This does not authorize the DDL or change the 102-model audit baseline.
+OPERATION_MODELS["CessaoBindingDraft"] = """model CessaoBindingDraft {
+  tenantId String @id @map("tenant_id")
+  connectionId String @map("connection_id")
+  membershipId String @map("membership_id")
+  whatsappConnectionId String @map("whatsapp_connection_id")
+  revision Int @default(1)
+  updatedBy String @map("updated_by")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  connection UniversalConnection @relation(fields: [tenantId, connectionId], references: [tenantId, id], onDelete: Restrict)
+  membership TenantUser @relation(fields: [tenantId, membershipId], references: [tenantId, id], onDelete: Restrict)
+  whatsapp TenantWhatsAppConnection @relation(fields: [tenantId, whatsappConnectionId], references: [tenantId, id], onDelete: Restrict)
+
+  @@map("cessao_binding_drafts")
+}"""
 OPERATION_ADDITIONS = {
     "Tenant": {"operationAccessConfig OperationAccessConfig?"},
-    "TenantUser": {"operationRestriction OperationMemberRestriction?", "@@unique([tenantId, id])"},
+    "TenantUser": {"operationRestriction OperationMemberRestriction?", "@@unique([tenantId, id])", "cessaoBindingDrafts CessaoBindingDraft[]"},
     "Pipeline": {"reservedOperation ReservedOperation?", "@@unique([tenantId, id])"},
-    "TenantWhatsAppConnection": {"reservedOperation ReservedOperation?", "@@unique([tenantId, id])"},
+    "TenantWhatsAppConnection": {"reservedOperation ReservedOperation?", "@@unique([tenantId, id])", "cessaoBindingDrafts CessaoBindingDraft[]"},
+    "UniversalConnection": {"cessaoBindingDrafts CessaoBindingDraft[]"},
 }
 CURRENT_MODEL_COUNT = len(OPERATION_MODELS) + 111 + len(UNIVERSAL_MODELS) + len(POST_VOICE_MODELS) + len(SYNC_MODELS) + len(ADS_MODELS) + len(CATALOG_MODELS)
 PROFILE_INVERSE = {"lines FlipVoiceLine[]"}
@@ -115,7 +133,7 @@ def historical_pr01_candidate(current_schema: str) -> str:
     if len(model_names) != CURRENT_MODEL_COUNT or len(set(model_names)) != CURRENT_MODEL_COUNT:
         raise ValueError(f"Expected {CURRENT_MODEL_COUNT} explicitly approved models")
     projected = current_schema
-    # Isolate only the four reviewed operation models and exact added inverse/unique lines.
+    # Isolate only explicitly listed operation/draft models and exact inverse/unique lines.
     for model, approved in OPERATION_MODELS.items():
         pattern = rf"(?ms)^model\s+{model}\s*\{{(.*?)^\}}\n?"
         match = re.search(pattern, projected)
