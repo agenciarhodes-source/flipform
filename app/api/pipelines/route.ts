@@ -2,16 +2,22 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { withPermission } from '@/lib/rbac-server';
 import { logAudit } from '@/lib/audit';
+import { operationListScope } from '@/lib/operation-access/route-scope';
+import { operationPipelineWhere, operationLeadWhere } from '@/lib/operation-access/policy';
+import { getLeadScopeForRole } from '@/lib/rbac';
 import { pipelineCreateSchema } from '@/lib/schemas-pipelines';
 
 export const GET = withPermission('PIPELINES_VIEW', async (req, session) => {
   const { searchParams } = new URL(req.url);
   const includeArchived = searchParams.get('includeArchived') === '1';
+  const operationScope = await operationListScope(session, req.nextUrl.hostname);
+  if (operationScope?.kind === 'deny') return NextResponse.json({ error: 'Acesso não autorizado.' }, { status: 403 });
+  const scopedLeadCount = operationScope ? { where: { AND: [operationLeadWhere(operationScope), getLeadScopeForRole(session)] } } : true;
   const pipelines = await prisma.pipeline.findMany({
-    where: { tenantId: session.tenantId, ...(includeArchived ? {} : { isArchived: false }) },
+    where: { tenantId: session.tenantId, ...(includeArchived ? {} : { isArchived: false }), ...(operationScope ? { AND: [operationPipelineWhere(operationScope)] } : {}) },
     include: {
-      stages: { orderBy: { orderIndex: 'asc' }, include: { _count: { select: { leads: true, formsAsInitial: true } } } },
-      _count: { select: { leads: true, forms: true } },
+      stages: { orderBy: { orderIndex: 'asc' }, include: { _count: { select: { leads: scopedLeadCount, formsAsInitial: operationScope && session.role !== 'owner' ? { where: { id: { in: [] } } } : true } } } },
+      _count: { select: { leads: scopedLeadCount, forms: operationScope && session.role !== 'owner' ? { where: { id: { in: [] } } } : true } },
     },
     orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
   });
