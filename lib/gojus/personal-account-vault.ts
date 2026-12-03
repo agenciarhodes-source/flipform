@@ -3,7 +3,7 @@ import {Prisma} from '@prisma/client';
 import {prisma} from '@/lib/prisma';
 import {tenantHasFeature} from '@/lib/billing/tenant-features';
 import {currentVaultKey,sealCredential} from '@/lib/universal-connectors/vault';
-import {GOJUS_LOGIN_URL,personalAccountConfig,personalProductionConfig,personalAccountEntitlement,personalAccountScope,personalVaultBinding,accountMutation} from './personal-account-rules';
+import {GOJUS_LOGIN_URL,personalAccountConfig,personalProductionConfig,personalAccountEntitlement,personalAccountScope,personalVaultBinding,accountMutation,queryAccountScope,queryVaultBinding,queryAccountMutation,type AccountMembership} from './personal-account-rules';
 type Actor={tenantId:string;userId:string;role:string};
 const serializable={isolationLevel:Prisma.TransactionIsolationLevel.Serializable} as const;
 export async function personalAccountsAuthorized(actor:Actor){
@@ -47,17 +47,21 @@ export async function personalAccountsView(actor:Actor){
   const members=await prisma.tenantUser.findMany({where:{tenantId:actor.tenantId,role:'agent',status:'active'},select:{id:true,tenantId:true,userId:true,role:true,status:true,user:{select:{name:true}}},orderBy:{id:'asc'},take:501});
   if(members.length>500)throw Error('Unavailable');
   const scopes=members.map(m=>personalAccountScope(actor.tenantId,m));
-  const rows=await prisma.universalConnection.findMany({where:{tenantId:actor.tenantId,providerId:'gojus_browser',enabled:false,revokedAt:null,authMethod:{in:scopes.map(s=>s.authMethod)}},select:{authMethod:true,credential:{select:{updatedAt:true}}}});
-  return {available:await available(actor),url:GOJUS_LOGIN_URL,testAvailable:false,accounts:members.map((m,i)=>{
-    const found=rows.filter(r=>r.authMethod===scopes[i]!.authMethod);
+  const rows=await prisma.universalConnection.findMany({where:{tenantId:actor.tenantId,providerId:'gojus_browser',enabled:false,revokedAt:null,authMethod:{in:[...scopes.map(s=>s.authMethod),queryAccountScope(actor.tenantId).authMethod]}},select:{authMethod:true,credential:{select:{updatedAt:true}}}});
+  function state(authMethod:string){
+    const found=rows.filter(r=>r.authMethod===authMethod);
     const credential=found.length===1?found[0]!.credential:null;
-    return {memberId:m.id,name:m.user.name,saved:!!credential,status:found.length>1?'conflict':credential?'saved':'not_configured',updatedAt:credential?.updatedAt.toISOString()||null};
-  })};
+    return {saved:!!credential,status:found.length>1?'conflict':credential?'saved':'not_configured',updatedAt:credential?.updatedAt.toISOString()||null};
+  }
+  return {available:await available(actor),url:GOJUS_LOGIN_URL,testAvailable:false,
+    queryAccount:{name:'Helena e Camila — Consultas',...state(queryAccountScope(actor.tenantId).authMethod)},
+    accounts:members.map((m,i)=>({memberId:m.id,name:m.user.name,...state(scopes[i]!.authMethod)}))};
 }
 export async function mutatePersonalAccount(actor:Actor,input:unknown){
   await assertAccess(actor);
   const parsed=accountMutation(input);
-  if(!parsed||!await available(actor))throw Error('Unavailable');
+  const mutation=parsed??queryAccountMutation(input);
+  if(!mutation||!await available(actor))throw Error('Unavailable');
   await prisma.$transaction(async tx=>{
     if(personalProductionConfig(process.env,actor.tenantId)){
       if(!await lifecycleGuardInstalled(tx))throw Error('Unavailable');
@@ -65,27 +69,35 @@ export async function mutatePersonalAccount(actor:Actor,input:unknown){
       const grant=await tx.tenantEntitlementGrant.findFirst({where:{tenantId:actor.tenantId,feature:'gojus_personal_accounts',enabled:true,revokedAt:null,startsAt:{lte:now},expiresAt:{gt:now}},select:{approvedBy:true,reason:true}});
       if(!grant?.approvedBy.trim()||!grant.reason.trim())throw Error('Unavailable');
     }
-    // Serialize changes to a given membership, including concurrent first saves.
-    const locked=await tx.$queryRaw<Array<{id:string}>>`SELECT id FROM tenant_users WHERE tenant_id=${actor.tenantId} AND id=${parsed.memberId} FOR UPDATE`;
-    if(locked.length!==1)throw Error('Unavailable');
-    const member=await tx.tenantUser.findFirst({where:{id:parsed.memberId,tenantId:actor.tenantId,role:'agent',status:'active'},select:{id:true,tenantId:true,userId:true,role:true,status:true}});
-    if(!member)throw Error('Unavailable');
-    const where=personalAccountScope(actor.tenantId,member);
+    let member:AccountMembership|null=null;
+    if(parsed){
+      // Serialize changes to a given membership, including concurrent first saves.
+      const locked=await tx.$queryRaw<Array<{id:string}>>`SELECT id FROM tenant_users WHERE tenant_id=${actor.tenantId} AND id=${parsed.memberId} FOR UPDATE`;
+      if(locked.length!==1)throw Error('Unavailable');
+      member=await tx.tenantUser.findFirst({where:{id:parsed.memberId,tenantId:actor.tenantId,role:'agent',status:'active'},select:{id:true,tenantId:true,userId:true,role:true,status:true}});
+      if(!member)throw Error('Unavailable');
+    }else{
+      // Shared AI slot is scoped to the tenant, never a synthetic membership.
+      const locked=await tx.$queryRaw<Array<{id:string}>>`SELECT id FROM tenants WHERE id=${actor.tenantId} FOR UPDATE`;
+      if(locked.length!==1)throw Error('Unavailable');
+    }
+    const where=member?personalAccountScope(actor.tenantId,member):queryAccountScope(actor.tenantId);
+    const auditPrefix=member?'gojus.personal_credential.':'gojus.ai_query_credential.';
     const rows=await tx.universalConnection.findMany({where,select:{id:true},take:2});
     if(rows.length>1)throw Error('Unavailable');
-    if(parsed.action==='remove'){
+    if(mutation.action==='remove'){
       if(rows.length!==1)throw Error('Unavailable');
       const id=rows[0]!.id;
       const result=await tx.universalConnection.updateMany({where:{...where,id},data:{revokedAt:new Date(),enabled:false}});
       if(result.count!==1)throw Error('Unavailable');
       await tx.universalConnectionCredential.deleteMany({where:{tenantId:actor.tenantId,connectionId:id}});
-      await tx.universalConnectionAudit.create({data:{tenantId:actor.tenantId,connectionId:id,actorUserId:actor.userId,action:'gojus.personal_credential.revoked'}});
+      await tx.universalConnectionAudit.create({data:{tenantId:actor.tenantId,connectionId:id,actorUserId:actor.userId,action:auditPrefix+'revoked'}});
       return;
     }
     const row=rows[0]||await tx.universalConnection.create({data:{tenantId:where.tenantId,providerId:where.providerId,authMethod:where.authMethod,enabled:false},select:{id:true}});
-    const envelope=sealCredential(JSON.stringify(parsed.login),personalVaultBinding(actor.tenantId,member,row.id),accountVaultKey(actor));
+    const envelope=sealCredential(JSON.stringify(mutation.login),member?personalVaultBinding(actor.tenantId,member,row.id):queryVaultBinding(actor.tenantId,row.id),accountVaultKey(actor));
     await tx.universalConnectionCredential.upsert({where:{tenantId_connectionId:{tenantId:actor.tenantId,connectionId:row.id}},create:{tenantId:actor.tenantId,connectionId:row.id,...envelope},update:envelope});
-    await tx.universalConnectionAudit.create({data:{tenantId:actor.tenantId,connectionId:row.id,actorUserId:actor.userId,action:'gojus.personal_credential.saved'}});
+    await tx.universalConnectionAudit.create({data:{tenantId:actor.tenantId,connectionId:row.id,actorUserId:actor.userId,action:auditPrefix+'saved'}});
   },serializable);
   return personalAccountsView(actor);
 }
