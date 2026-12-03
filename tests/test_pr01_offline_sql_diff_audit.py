@@ -39,7 +39,7 @@ class Pr01OfflineSqlAuditTests(unittest.TestCase):
 
     def test_cessao_draft_projection_is_exact_and_rejects_schema_drift(self):
         schema = (ROOT / "prisma/schema.prisma").read_text(encoding="utf-8")
-        self.assertEqual(len(re.findall(r"(?m)^model\s+", schema)), 126)
+        self.assertEqual(len(re.findall(r"(?m)^model\s+", schema)), 128)
         self.assertNotIn("CessaoBindingDraft", historical_pr01_candidate(schema))
         changed = schema.replace('@@map("cessao_binding_drafts")', '@@map("unexpected_drafts")', 1)
         with self.assertRaisesRegex(ValueError, "Missing or altered operation model: CessaoBindingDraft"):
@@ -48,7 +48,7 @@ class Pr01OfflineSqlAuditTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Missing or duplicate operation addition"):
             historical_pr01_candidate(missing_inverse)
         extra = schema + '\nmodel UnexpectedDraft {\n id String @id\n @@map("unexpected_draft")\n}\n'
-        with self.assertRaisesRegex(ValueError, "Expected 126 explicitly approved models"):
+        with self.assertRaisesRegex(ValueError, "Expected 128 explicitly approved models"):
             historical_pr01_candidate(extra)
 
     def test_rejects_change_to_existing_model(self):
