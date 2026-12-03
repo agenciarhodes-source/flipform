@@ -1,3 +1,4 @@
+import { operationQaApiPermitted } from './operation-access/qa-read-policy';
 import bcrypt from "bcryptjs";
 import { cookies } from "next/headers";
 import { resolveRouteContext } from "./http/route-context";
@@ -207,6 +208,9 @@ export function withAuth<T = any>(
           { status: 403 },
         );
       }
+    }
+    if (!operationQaApiPermitted(process.env, req.nextUrl.hostname, req.method, req.nextUrl.pathname)) {
+      return NextResponse.json({ error: 'Rota indisponível na homologação de operações.' }, { status: 403 });
     }
     return handler(req, session, ctx);
   };
