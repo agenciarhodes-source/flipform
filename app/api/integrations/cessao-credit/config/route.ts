@@ -1,16 +1,17 @@
 import { NextResponse } from 'next/server';
 import { withPermission } from '@/lib/rbac-server';
+import { getWorkspace360Access } from '@/lib/workspace-360/access';
 import { readCessaoConfig, mutateCessaoConfig, cessaoConfigVisible } from '@/lib/cessao-credit/config-vault';
 import { stagingConfigAllowed } from '@/lib/cessao-credit/config-policy';
 
 const unavailable=()=>NextResponse.json({error:'Configuração indisponível.'},{status:403,headers:{'Cache-Control':'no-store'}});
 const reply=(data:unknown)=>NextResponse.json(data,{headers:{'Cache-Control':'no-store'}});
 export const GET=withPermission('INTEGRATIONS_VIEW',async(_req,session)=>{
-  try { return reply(await readCessaoConfig(session)); } catch { return unavailable(); }
+  try { if(!(await getWorkspace360Access(session)).universal)return unavailable(); return reply(await readCessaoConfig(session)); } catch { return unavailable(); }
 });
 export const POST=withPermission('INTEGRATIONS_MANAGE',async(req,session)=>{
   if(req.headers.get('origin')!==req.nextUrl.origin || !stagingConfigAllowed(process.env,session.tenantId) ||
-     !await cessaoConfigVisible(session) || req.headers.get('content-type')?.split(';')[0]!=='application/json')return unavailable();
+     !await cessaoConfigVisible(session) || !(await getWorkspace360Access(session)).universal || req.headers.get('content-type')?.split(';')[0]!=='application/json')return unavailable();
   try {
     const reader=req.body?.getReader();
     if(!reader)return unavailable();
