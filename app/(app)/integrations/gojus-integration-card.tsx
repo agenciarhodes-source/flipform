@@ -14,14 +14,15 @@ function GoJusLogo() {
   </span>;
 }
 type Account={memberId:string;name:string;saved:boolean;status:string;updatedAt:string|null};
-type LoginStatus={available:boolean;testAvailable:boolean;url:string;accounts:Account[]};
+type LoginStatus={available:boolean;testAvailable:boolean;url:string;accounts:Account[];queryAccount?:Omit<Account,'memberId'>};
 export function GoJusIntegrationCard() {
   const [status,setStatus]=useState<LoginStatus|null>(null);
   const [selected,setSelected]=useState('');
+  const [querySelected,setQuerySelected]=useState(false);
   const [busy,setBusy]=useState(false);
   const email=useRef<HTMLInputElement>(null);
   const password=useRef<HTMLInputElement>(null);
-  const account=status?.accounts.find(a=>a.memberId===selected);
+  const account=querySelected?status?.queryAccount:status?.accounts.find(a=>a.memberId===selected);
   function clear(){if(password.current)password.current.value='';if(email.current)email.current.value='';}
   useEffect(()=>{let active=true;
     fetch('/api/integrations/gojus',{cache:'no-store'}).then(async r=>r.ok?await r.json():null).then(data=>{if(active)setStatus(data);}).catch(()=>{if(active)setStatus(null);});
@@ -30,8 +31,9 @@ export function GoJusIntegrationCard() {
   async function act(action:'save'|'remove'){
     if(busy||!status?.available||!account||account.status==='conflict')return;
     if(action==='save'&&(!email.current?.value||!password.current?.value)){toast.error('Informe o e-mail e a senha da conta autorizada.');return;}
-    if(!window.confirm(action==='save'?'Confirma autorização para guardar a conta GoJus deste atendente?':'Remover a credencial local deste atendente?'))return;
-    const body=action==='save'?{action,memberId:account.memberId,url:status.url,email:email.current?.value,password:password.current?.value}:{action,memberId:account.memberId};
+    if(!window.confirm(action==='save'?(querySelected?'Confirma autorização para guardar a conta exclusiva de consultas da IA?':'Confirma autorização para guardar a conta GoJus deste atendente?'):'Remover esta credencial local?'))return;
+    const target=querySelected?{scope:'ai_query'}:{memberId:selected};
+    const body=action==='save'?{action,...target,url:status.url,email:email.current?.value,password:password.current?.value}:{action,...target};
     setBusy(true);
     try{
       const res=await fetch('/api/integrations/gojus',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store'});
@@ -43,21 +45,28 @@ export function GoJusIntegrationCard() {
   }
   return <section id="gojus-connection" className="scroll-mt-24 px-6 pb-6 max-w-7xl">
     <div className="rounded-xl border bg-card p-5 space-y-4">
-      <header className="flex items-center gap-3"><GoJusLogo/><div className="flex-1"><h2 className="font-semibold">Configuração GoJus</h2><p className="text-sm text-muted-foreground">Acesso por navegador · contas individuais</p></div></header>
+      <header className="flex items-center gap-3"><GoJusLogo/><div className="flex-1"><h2 className="font-semibold">Configuração GoJus</h2><p className="text-sm text-muted-foreground">Acesso por navegador · consultas da IA e contas individuais</p></div></header>
       <p className="rounded-md border p-3 text-sm text-muted-foreground">{status?.available?'Cadastre apenas contas expressamente autorizadas para uso pelo robô.':'Configuração bloqueada até a autorização do ambiente. Não informe credenciais.'}</p>
       <div className="space-y-2"><Label htmlFor="gojus-login-url">URL de acesso</Label><Input id="gojus-login-url" value={status?.url||''} readOnly autoComplete="off"/></div>
+      {status?.queryAccount&&<div className="space-y-2"><h3 className="font-medium">Conta da IA — Consultas globais</h3>
+        <p className="text-xs text-muted-foreground">Uma conta para Helena e Camila, restrita ao escritório e destinada a consultas. Use preferencialmente um acesso GoJus dedicado, somente leitura. Execução e consultas reais ainda bloqueadas.</p>
+        <div className="flex items-center justify-between gap-3 rounded-md border p-3">
+          <div><p className="text-sm font-medium">{status.queryAccount.name}</p><p className="text-xs text-muted-foreground">{status.queryAccount.status==='conflict'?'Revisão necessária':status.queryAccount.saved?'Credencial salva — login não testado':'Sem credenciais'}</p></div>
+          <Button type="button" size="sm" variant={querySelected?'default':'outline'} disabled={busy} onClick={()=>{clear();setSelected('');setQuerySelected(true);}}>Configurar</Button>
+        </div>
+      </div>}
       <div className="space-y-2"><h3 className="font-medium">Contas dos atendentes</h3>
         {status&&status.accounts.length===0&&<p className="text-sm text-muted-foreground">Nenhum atendente ativo nesta empresa.</p>}
         {status?.accounts.map(a=><div key={a.memberId} className="flex items-center justify-between gap-3 rounded-md border p-3">
           <div><p className="text-sm font-medium">{a.name}</p><p className="text-xs text-muted-foreground">{a.status==='conflict'?'Revisão necessária':a.saved?'Credencial salva — login não testado':'Sem credenciais'}{a.updatedAt?' · '+new Date(a.updatedAt).toLocaleString('pt-BR'):''}</p></div>
-          <Button type="button" size="sm" variant={selected===a.memberId?'default':'outline'} disabled={busy} onClick={()=>{clear();setSelected(a.memberId);}}>Configurar</Button>
+          <Button type="button" size="sm" variant={selected===a.memberId?'default':'outline'} disabled={busy} onClick={()=>{clear();setQuerySelected(false);setSelected(a.memberId);}}>Configurar</Button>
         </div>)}
       </div>
       {account&&<div className="space-y-3 border-t pt-4"><h3 className="font-medium">Conta de {account.name}</h3>
         <fieldset disabled={!status?.available||busy||account.status==='conflict'} className="space-y-4">
           <div className="space-y-2"><Label htmlFor="gojus-login-email">E-mail de acesso ao GoJus</Label><Input id="gojus-login-email" ref={email} type="email" placeholder="E-mail da conta autorizada" autoComplete="off"/></div>
           <div className="space-y-2"><Label htmlFor="gojus-login-password">Senha</Label><div className="relative"><Input id="gojus-login-password" ref={password} type="password" placeholder="••••••••••••" autoComplete="new-password" className="pr-10"/><LockKeyhole className="pointer-events-none absolute right-3 top-3 h-4 w-4 text-muted-foreground" aria-hidden="true"/></div></div>
-          <Button type="button" onClick={()=>void act('save')}>Salvar credenciais do atendente</Button>
+          <Button type="button" onClick={()=>void act('save')}>{querySelected?'Salvar credencial de consultas':'Salvar credenciais do atendente'}</Button>
           {account.saved&&<Button type="button" variant="outline" onClick={()=>void act('remove')}>Remover credencial local</Button>}
         </fieldset>
       </div>}

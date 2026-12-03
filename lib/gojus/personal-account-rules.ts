@@ -19,6 +19,27 @@ export function personalVaultBinding(tenantId:string,member:AccountMembership,co
   const scope=personalAccountScope(tenantId,member);
   return {tenantId,connectionId,providerId:GOJUS_PROVIDER+':'+scope.authMethod};
 }
+// One tenant-scoped credential exclusively designated for the AI consultation flow.
+export function queryAccountScope(tenantId:string){
+  if(!id.test(tenantId))throw Error('Unavailable');
+  return {tenantId,providerId:GOJUS_PROVIDER,authMethod:'browser_login:ai_query:v1',enabled:false as const,revokedAt:null};
+}
+export function queryVaultBinding(tenantId:string,connectionId:string){
+  const scope=queryAccountScope(tenantId);
+  return {tenantId,connectionId,providerId:GOJUS_PROVIDER+':'+scope.authMethod};
+}
+export function queryAccountMutation(input:unknown){
+  if(!input||typeof input!=='object'||Array.isArray(input))return null;
+  const b=input as Record<string,unknown>;
+  if(b.scope!=='ai_query')return null;
+  const keys=Object.keys(b).sort().join(',');
+  if(b.action==='remove'&&keys==='action,scope')return {action:'remove' as const};
+  if(b.action==='save'&&keys==='action,email,password,scope,url'){
+    const login=validatedLogin(b,GOJUS_LOGIN_URL);
+    if(login)return {action:'save' as const,login};
+  }
+  return null;
+}
 export function personalAccountConfig(env:Readonly<Record<string,string|undefined>>){
   return env.VERCEL==='1'&&env.VERCEL_ENV==='production'&&/^flipform-staging-[a-z0-9]+-agenciarhodes-2076s-projects\.vercel\.app$/.test(env.VERCEL_URL||'')&&
     env.GOJUS_PERSONAL_ACCOUNTS_ENABLED==='1'&&env.FLIP_BROWSER_QA_ENABLED==='0'&&env.GOJUS_LOGIN_CONFIG_ENABLED==='0'&&env.GOJUS_LOGIN_TEST_ENABLED==='0'&&env.GOJUS_PILOT_FIXTURE_ENABLED==='0';
