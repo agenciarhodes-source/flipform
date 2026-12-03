@@ -1,3 +1,4 @@
+import { operationQaDetail } from '@/lib/operation-access/qa-detail';
 import { leadStory } from '@/lib/leads/lead-story';
 import { NextRequest, NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
@@ -27,6 +28,8 @@ import { getFlipAiHumanActionRequest } from '@/lib/flip-ai/human-action-request'
 import { canDeleteChatAttachment, listLeadChatAttachments } from '@/lib/flip-ai/chat-attachment-library';
 
 export const GET = withPermission('LEADS_VIEW', async (_req, session, ctx: { params: { id: string } }) => {
+  const qa = await operationQaDetail(session, _req.nextUrl.hostname, 'leads', ctx.params.id);
+  if (qa) return qa;
   const qualificationSchemaReady = await prisma.$queryRaw<Array<{ ready: boolean }>>(Prisma.sql`
     SELECT to_regclass('public.flip_ai_qualifications') IS NOT NULL AS ready
   `).then((rows) => rows[0]?.ready === true).catch(() => false);
