@@ -22,5 +22,11 @@ def test_catalog_is_presentation_only():
     page=read("app/(app)/integrations/page.tsx")
     assert "readGlobalCatalog()" in page and "catalogAvailable={catalog.available}" in page
     tiles=read("app/(app)/integrations/connection-catalog.tsx")
-    assert "visibleApps(apps,planSlug,universal,inboxOnly)" in tiles
+    assert "visibleApps(apps,planSlug,universal,inboxOnly,gojusQa)" in tiles
     assert "Conector ainda não homologado" in tiles
+
+def test_gojus_qa_catalog_exception_requires_verified_staging_authorization():
+    page=read("app/(app)/integrations/page.tsx")
+    assert "gojus && planSlug === 'gojus-qa' && personalAccountConfig(process.env)" in page
+    assert "gojusQa={gojusQa}" in page
+    assert "visibleApps(catalog.apps,planSlug,access.universal,inboxOnly,gojusQa)" in page
