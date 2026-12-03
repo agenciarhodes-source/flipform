@@ -1,4 +1,5 @@
 import {NextResponse} from 'next/server';
+import {emptyPilotPost} from '@/workers/browser/pilot-request.mjs';
 import {withPlatformAdmin} from '@/lib/auth';
 import {prisma} from '@/lib/prisma';
 import {closeGoJusAdmission} from '@/lib/gojus/login-admission';
@@ -14,17 +15,22 @@ const workerUrl='https://flip-browser-staging.vercel.app/api/login-pilot-stop';
 
 export const POST=withPlatformAdmin(async(req,session)=>{
   if(session.role!=='platform_admin'||session.globalRole!=='platform_admin'||!session.userId||session.tenantId)return denied();
+  // Fixed reason codes only, never request headers, credentials or session data.
+  const rejected=(reason:'mfa'|'environment'|'origin'|'body'|'actor')=>{
+    if(process.env.VERCEL==='1'&&process.env.VERCEL_ENV==='production'&&/^flipform-staging-[a-z0-9]+-agenciarhodes-2076s-projects\.vercel\.app$/.test(process.env.VERCEL_URL||''))console.warn('gojus.pilot.stop.rejected',reason);
+    return denied();
+  };
   const now=Math.floor(Date.now()/1000),mfa=session.mfaVerifiedAt;
-  if(typeof mfa!=='number'||!Number.isSafeInteger(mfa)||mfa<=0||mfa>now+60||now-mfa>900)return denied();
+  if(typeof mfa!=='number'||!Number.isSafeInteger(mfa)||mfa<=0||mfa>now+60||now-mfa>900)return rejected('mfa');
   if(process.env.VERCEL!=='1'||process.env.VERCEL_ENV!=='production'||!/^flipform-staging-[a-z0-9]+-agenciarhodes-2076s-projects\.vercel\.app$/.test(process.env.VERCEL_URL||'')||
-    req.nextUrl.hostname!==process.env.VERCEL_URL||req.nextUrl.protocol!=='https:'||req.nextUrl.search||
-    req.headers.get('origin')!==req.nextUrl.origin||req.body!==null||req.headers.has('transfer-encoding')||
-    (req.headers.has('content-length')&&req.headers.get('content-length')!=='0'))return denied();
+    req.nextUrl.hostname!==process.env.VERCEL_URL||req.nextUrl.protocol!=='https:')return rejected('environment');
+  if(req.nextUrl.search||req.headers.get('origin')!==req.nextUrl.origin)return rejected('origin');
+  if(!await emptyPilotPost(req))return rejected('body');
   // The separate administrator must have a current MFA-enabled account. No developer grant is required.
   try{
     const actor=await prisma.user.findUnique({where:{id:session.userId},select:{globalRole:true,mfaEnabledAt:true,sessionVersion:true}});
-    if(actor?.globalRole!=='platform_admin'||!actor.mfaEnabledAt||actor.sessionVersion!==(session.sv??0))return denied();
-  }catch{return denied();}
+    if(actor?.globalRole!=='platform_admin'||!actor.mfaEnabledAt||actor.sessionVersion!==(session.sv??0))return rejected('actor');
+  }catch{return rejected('actor');}
   // Closing admissions must not depend on tenant existence, worker availability or audit storage.
   const gateClosed=await closeGoJusAdmission({userId:session.userId});
   let stopPassesOk=false;
