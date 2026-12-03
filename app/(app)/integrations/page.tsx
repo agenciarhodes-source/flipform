@@ -15,6 +15,8 @@ import { WhatsAppEmbeddedSignupCard } from './whatsapp-embedded-signup-card';
 import { WhatsAppNumbersCard } from './whatsapp-numbers-card';
 import { WhatsAppTemplatesCard } from './whatsapp-templates-card';
 import { InstagramBusinessLoginCard } from './instagram-business-login-card';
+import { CessaoIntegrationCard } from './cessao-integration-card';
+import { cessaoConfigVisible, readCessaoConfig } from '@/lib/cessao-credit/config-vault';
 import { GoJusIntegrationCard } from './gojus-integration-card';
 import { personalAccountsAuthorized } from '@/lib/gojus/personal-account-vault';
 import { personalAccountConfig } from '@/lib/gojus/personal-account-rules';
@@ -38,7 +40,8 @@ export default async function IntegrationsPage({searchParams}: {searchParams: Pr
   const sandbox = !inboxOnly && session.role === 'developer' && sandboxAvailable(session.tenantId);
   const gojus = !inboxOnly && session.role === 'developer' && await personalAccountsAuthorized(session);
   const gojusQa = gojus && planSlug === 'gojus-qa' && personalAccountConfig(process.env);
-  const entries = visibleApps(catalog.apps,planSlug,access.universal,inboxOnly,gojusQa);
+  const cessao = !inboxOnly && access.universal && await cessaoConfigVisible(session);
+  const entries = visibleApps(catalog.apps,planSlug,access.universal,inboxOnly,gojusQa).filter(a=>a.id!=='cessao-credit'||cessao);
   if (params.app === undefined) {
     const provider = typeof params.meta === 'string' ? 'meta' : typeof params.instagram === 'string' ? 'instagram' : null;
     if (provider) {
@@ -57,9 +60,9 @@ export default async function IntegrationsPage({searchParams}: {searchParams: Pr
   if (!selected) return <section className="p-6 max-w-7xl space-y-4">
     <h1 className="text-3xl font-bold">Integrações e API</h1>
     <p className="text-sm text-muted-foreground">Central de aplicativos, conexões e credenciais da empresa. Catálogo visual compartilhado pela plataforma; cada autorização é individual por empresa.</p>
-    <ConnectionCatalog apps={catalog.apps} catalogAvailable={catalog.available} planSlug={planSlug} universal={access.universal} sandbox={sandbox} api={access.api} inboxOnly={inboxOnly} gojus={gojus} gojusQa={gojusQa} status={status} />
+    <ConnectionCatalog apps={catalog.apps.filter(a=>a.id!=='cessao-credit'||cessao)} catalogAvailable={catalog.available} planSlug={planSlug} universal={access.universal} sandbox={sandbox} api={access.api} inboxOnly={inboxOnly} gojus={gojus} gojusQa={gojusQa} status={status} />
   </section>;
-  const configured = nativeApi || ['whatsapp','instagram','google-ads','meta-ads'].includes(selected) || (selected==='gojus' && gojus) || (selected==='asaas' && sandbox);
+  const configured = nativeApi || ['whatsapp','instagram','google-ads','meta-ads'].includes(selected) || (selected==='gojus' && gojus) || (selected==='asaas' && sandbox) || (selected==='cessao-credit' && cessao);
   return <div className="max-w-7xl space-y-4 pb-6">
     <header className="px-6 pt-6 space-y-4">
       <Link href="/integrations" className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="h-4 w-4" aria-hidden="true"/>Todos os aplicativos</Link>
@@ -78,6 +81,7 @@ export default async function IntegrationsPage({searchParams}: {searchParams: Pr
     {selected==='meta-ads' && <IntegrationsClient key="meta" scope="meta" />}
     {selected==='google-ads' && <><IntegrationsClient key="google" scope="google" /><GoogleFunnelCard /></>}
     {selected==='gojus' && gojus && <GoJusIntegrationCard />}
+    {selected==='cessao-credit' && cessao && <CessaoIntegrationCard initial={await readCessaoConfig(session)} />}
     {selected==='asaas' && sandbox && <UniversalSandboxCard />}
     {nativeApi && access.api && <div className="px-6"><NativeApiPanel session={session} /></div>}
     {!configured && <section className="mx-6 rounded-xl border bg-card p-5 space-y-2">
