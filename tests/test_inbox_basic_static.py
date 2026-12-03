@@ -52,9 +52,17 @@ def test_inbox_read_routes_use_server_session_permissions_and_effective_time():
     assert "tenant_id = ${session.tenantId}" in messages
     assert "conversation_id = ${conversation.id}" in messages
     assert "COALESCE(provider_timestamp, created_at) DESC" in messages
-    assert "LIMIT 200" in messages
-    assert "providerTimestamp ?? left.createdAt" in messages
-    assert "providerTimestamp ?? right.createdAt" in messages
+    assert "LIMIT ${INBOX_MESSAGES_PAGE_SIZE + 1}" in messages
+    assert ".sort(compareMessages)" in messages
+    assert "splitMessagePage(rows)" in messages
+    assert "hasMore," in messages
+    assert "req.nextUrl.searchParams.get('before')" in messages
+    assert "where: { id: before, tenantId: session.tenantId, conversationId: conversation.id }" in messages
+    assert "if (!anchor) return NextResponse.json({ error: 'Cursor inválido.' }, { status: 400 });" in messages
+    assert "(COALESCE(provider_timestamp, created_at), created_at, id) < (" in messages
+    assert messages.count("tenant_id = ${session.tenantId}") >= 2
+    assert messages.count("conversation_id = ${conversation.id}") >= 2
+    assert "OFFSET" not in messages
     assert "withPermission('INBOX_MANAGE'" in mark_read
     assert "findAccessibleInboxConversation(session, ctx.params.id)" in mark_read
     assert "tenantId: session.tenantId" in mark_read
@@ -68,10 +76,17 @@ def test_inbox_discards_stale_message_requests_after_selection_changes():
     assert "selectedIdRef = useRef<string | null>(null)" in client
     assert "selectedIdRef.current = selectedId" in client
     assert "selectedIdRef.current !== conversationId" in client
-    selection_segment = client[client.index("useEffect(() => {\n    if (!selectedId)"):]
-    assert "setMessages([])" in selection_segment
+    selection_segment = client[client.index("useEffect(() => {\n    resetMessageHistory();"):]
+    assert "setMessages([])" in client[client.index("function resetMessageHistory()"):client.index("function updateHasOlder")]
     assert "setLoadingMessages(true)" in selection_segment
     assert "setDraft('')" in selection_segment
+    assert "historyGenerationRef.current === generation" in client
+    assert "requestId < latestAppliedRef.current" in client
+    assert "loadingOlderRef.current" in client
+    assert "mergeMessagePages(messageHistoryRef.current, incoming)" in client
+    assert "Carregar mensagens anteriores" in client
+    assert "Início da conversa" in client
+    assert "useLayoutEffect" in client
 
 
 def test_inbox_client_sends_whatsapp_only_without_provider_authority_fields():

@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { mergeMessagePages, oldestMessageId } from '@/lib/inbox/message-pages';
 import { whatsappFailureText } from '@/lib/meta/whatsapp-failure-reasons';
 import { DuvidasPanel } from '@/components/suporte-atendimento/duvidas-panel';
 import { StageSuggestionBanner } from '@/components/stage-suggestion-banner';
@@ -445,6 +446,18 @@ export function InboxClient({
   const [conversations, setConversations] = useState<InboxConversation[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [messages, setMessages] = useState<InboxMessage[]>([]);
+  const [hasOlderMessages, setHasOlderMessages] = useState(false);
+  const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
+  const [olderMessagesError, setOlderMessagesError] = useState<string | null>(null);
+  const messageHistoryRef = useRef<InboxMessage[]>([]);
+  const historyGenerationRef = useRef(0);
+  const latestRequestRef = useRef(0);
+  const latestAppliedRef = useRef(0);
+  const initializedHistoryRef = useRef(false);
+  const hasOlderRef = useRef(false);
+  const loadingOlderRef = useRef(false);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const pendingScrollRef = useRef<{ kind: 'bottom' } | { kind: 'anchor'; id: string; top: number } | null>(null);
   const [search, setSearch] = useState('');
   const [onlyUnread, setOnlyUnread] = useState(false);
   const [onlyLeads, setOnlyLeads] = useState(false);
@@ -475,7 +488,6 @@ export function InboxClient({
   const [templateKey, setTemplateKey] = useState('');
   const [templatesFor, setTemplatesFor] = useState<string | null>(null);
   const [templateConsent, setTemplateConsent] = useState<'granted' | 'not_recorded' | null>(null);
-  const endRef = useRef<HTMLDivElement | null>(null);
   const selectedIdRef = useRef<string | null>(null);
   const requestedConversationIdRef = useRef<string | null>(null);
   const templatesRequestRef = useRef<string | null>(null);
@@ -609,9 +621,50 @@ export function InboxClient({
     };
   }, [contextMenu]);
 
-  function selectConversation(conversationId: string | null) {
-    selectedIdRef.current = conversationId;
+  function resetMessageHistory() {
+    historyGenerationRef.current += 1;
+    latestRequestRef.current = 0;
+    latestAppliedRef.current = 0;
+    initializedHistoryRef.current = false;
+    messageHistoryRef.current = [];
+    hasOlderRef.current = false;
+    loadingOlderRef.current = false;
+    pendingScrollRef.current = null;
     setMessages([]);
+    setHasOlderMessages(false);
+    setLoadingOlderMessages(false);
+    setOlderMessagesError(null);
+  }
+
+  function updateHasOlder(value: boolean) {
+    hasOlderRef.current = value;
+    setHasOlderMessages(value);
+  }
+
+  // Capture the reading position immediately before changing the rendered page.
+  function publishMessages(next: InboxMessage[], older = false) {
+    const container = scrollContainerRef.current;
+    if (!pendingScrollRef.current) {
+      if (!messageHistoryRef.current.length || (container && !older
+        && container.scrollHeight - container.scrollTop - container.clientHeight <= 64)) {
+        pendingScrollRef.current = { kind: 'bottom' };
+      } else if (container) {
+        const top = container.getBoundingClientRect().top;
+        const anchor = Array.from(container.querySelectorAll<HTMLElement>('[data-inbox-message-id]'))
+          .find(node => node.getBoundingClientRect().bottom > top);
+        if (anchor?.dataset.inboxMessageId) {
+          pendingScrollRef.current = { kind: 'anchor', id: anchor.dataset.inboxMessageId, top: anchor.getBoundingClientRect().top };
+        }
+      }
+    }
+    messageHistoryRef.current = next;
+    setMessages(next);
+  }
+
+  function selectConversation(conversationId: string | null) {
+    if (selectedIdRef.current === conversationId) return;
+    selectedIdRef.current = conversationId;
+    resetMessageHistory();
     setLoadingMessages(Boolean(conversationId));
     setDraft('');
     setError(null);
@@ -668,7 +721,7 @@ export function InboxClient({
         if (requestedExists) requestedConversationIdRef.current = null;
         if (nextId !== current) {
           selectedIdRef.current = nextId;
-          setMessages([]);
+          resetMessageHistory();
           setLoadingMessages(Boolean(nextId));
           setDraft('');
           setError(null);
@@ -687,19 +740,66 @@ export function InboxClient({
   const [historyOf, setHistoryOf] = useState<string | null>(null);
 
   async function loadMessages(conversationId: string, silent = false) {
+    if (selectedIdRef.current !== conversationId) return;
+    const generation = historyGenerationRef.current;
+    const requestId = ++latestRequestRef.current;
+    const isCurrent = () => selectedIdRef.current === conversationId && historyGenerationRef.current === generation;
     if (!silent) setLoadingMessages(true);
     try {
       const response = await fetch(`/api/inbox/conversations/${encodeURIComponent(conversationId)}/messages`, { cache: 'no-store' });
       if (!response.ok) throw new Error('Não foi possível carregar as mensagens.');
       const data = await response.json();
-      if (selectedIdRef.current !== conversationId) return;
-      setMessages(Array.isArray(data.messages) ? data.messages : []);
+      if (!isCurrent() || requestId < latestAppliedRef.current) return;
+      latestAppliedRef.current = requestId;
+      const incoming = Array.isArray(data.messages) ? data.messages as InboxMessage[] : [];
+      if (!initializedHistoryRef.current) {
+        initializedHistoryRef.current = true;
+        updateHasOlder(data.hasMore === true);
+        publishMessages(mergeMessagePages([], incoming));
+        setLoadingMessages(false);
+      } else {
+        // The latest page may still say hasMore after the user reached the beginning.
+        // Only an older-page response may advance that cursor.
+        publishMessages(mergeMessagePages(messageHistoryRef.current, incoming));
+      }
     } catch (loadError) {
-      if (!silent && selectedIdRef.current === conversationId) {
+      if (!silent && isCurrent() && !initializedHistoryRef.current) {
         setError(loadError instanceof Error ? loadError.message : 'Não foi possível carregar as mensagens.');
       }
     } finally {
-      if (!silent && selectedIdRef.current === conversationId) setLoadingMessages(false);
+      if (!silent && isCurrent()) setLoadingMessages(false);
+    }
+  }
+
+  async function loadOlderMessages() {
+    const conversationId = selectedIdRef.current;
+    const before = oldestMessageId(messageHistoryRef.current);
+    if (!conversationId || !before || !hasOlderRef.current || loadingOlderRef.current) return;
+    const generation = historyGenerationRef.current;
+    const latestAppliedAtStart = latestAppliedRef.current;
+    const isCurrent = () => selectedIdRef.current === conversationId && historyGenerationRef.current === generation;
+    loadingOlderRef.current = true;
+    setLoadingOlderMessages(true);
+    setOlderMessagesError(null);
+    try {
+      const response = await fetch(`/api/inbox/conversations/${encodeURIComponent(conversationId)}/messages?before=${encodeURIComponent(before)}`, { cache: 'no-store' });
+      if (!response.ok) throw new Error('Não foi possível carregar as mensagens anteriores.');
+      const data = await response.json();
+      if (!isCurrent()) return;
+      const incoming = Array.isArray(data.messages) ? data.messages as InboxMessage[] : [];
+      // If a newer refresh won during the request, retain its version of overlapping IDs.
+      const merged = latestAppliedRef.current > latestAppliedAtStart
+        ? mergeMessagePages(incoming, messageHistoryRef.current)
+        : mergeMessagePages(messageHistoryRef.current, incoming);
+      publishMessages(merged, true);
+      updateHasOlder(data.hasMore === true && oldestMessageId(merged) !== before);
+    } catch (loadError) {
+      if (isCurrent()) setOlderMessagesError(loadError instanceof Error ? loadError.message : 'Não foi possível carregar as mensagens anteriores.');
+    } finally {
+      if (isCurrent()) {
+        loadingOlderRef.current = false;
+        setLoadingOlderMessages(false);
+      }
     }
   }
 
@@ -758,27 +858,42 @@ export function InboxClient({
   }, [selectedId]);
 
   useEffect(() => {
+    resetMessageHistory();
     if (!selectedId) {
-      setMessages([]);
       setLoadingMessages(false);
       setDraft('');
       return;
     }
 
-    setMessages([]);
     setLoadingMessages(true);
     setDraft('');
     setError(null);
     setWarning(null);
+    const generation = historyGenerationRef.current;
     void loadMessages(selectedId);
-    void markRead(selectedId);
     const timer = window.setInterval(() => void loadMessages(selectedId, true), 5_000);
-    return () => window.clearInterval(timer);
-  }, [selectedId, canManage]);
+    return () => {
+      window.clearInterval(timer);
+      if (historyGenerationRef.current === generation) historyGenerationRef.current += 1;
+    };
+  }, [selectedId]);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages.length, selectedId]);
+    if (selectedId) void markRead(selectedId);
+  }, [selectedId, canManage]);
+
+  useLayoutEffect(() => {
+    const pending = pendingScrollRef.current;
+    const container = scrollContainerRef.current;
+    pendingScrollRef.current = null;
+    if (!pending || !container) return;
+    if (pending.kind === 'bottom') {
+      container.scrollTop = container.scrollHeight;
+    } else {
+      const anchor = container.querySelector<HTMLElement>(`[data-inbox-message-id="${CSS.escape(pending.id)}"]`);
+      if (anchor) container.scrollTop += anchor.getBoundingClientRect().top - pending.top;
+    }
+  }, [messages, selectedId]);
 
   async function sendMessage() {
     if (!selected || sending || !selectedChannelCanSend) return;
@@ -1127,17 +1242,30 @@ export function InboxClient({
               {selected.lead ? (
                 <div className="border-b px-3 py-2 md:px-5"><StageSuggestionBanner key={selected.lead.id} leadId={selected.lead.id} /></div>
               ) : null}
-              <div className="flex-1 overflow-y-auto bg-muted/20 px-3 py-4 md:px-6">
+              <div ref={scrollContainerRef} style={{ overflowAnchor: 'none' }}
+                onScroll={(event) => {
+                  if (event.currentTarget.scrollTop < 40 && !olderMessagesError) void loadOlderMessages();
+                }}
+                className="flex-1 overflow-y-auto bg-muted/20 px-3 py-4 md:px-6">
                 {loadingMessages && messages.length === 0 ? (
                   <div className="py-10 text-center text-sm text-muted-foreground">Carregando mensagens...</div>
                 ) : messages.length === 0 ? (
                   <div className="py-10 text-center text-sm text-muted-foreground">Ainda não há mensagens nesta conversa.</div>
                 ) : (
                   <div className="mx-auto flex max-w-4xl flex-col gap-2.5">
+                    <div className="flex min-h-9 flex-wrap items-center justify-center gap-2 text-xs text-muted-foreground">
+                      {hasOlderMessages ? (
+                        <Button type="button" size="sm" variant="outline" disabled={loadingOlderMessages}
+                          onClick={() => void loadOlderMessages()}>
+                          {loadingOlderMessages ? 'Carregando mensagens anteriores...' : 'Carregar mensagens anteriores'}
+                        </Button>
+                      ) : <span>Início da conversa</span>}
+                      {olderMessagesError && <span role="alert">{olderMessagesError}</span>}
+                    </div>
                     {messages.map((message) => {
                       const outbound = message.direction === 'outbound';
                       return (
-                        <div key={message.id} className={`flex ${outbound ? 'justify-end' : 'justify-start'}`}>
+                        <div key={message.id} data-inbox-message-id={message.id} className={`flex ${outbound ? 'justify-end' : 'justify-start'}`}>
                           <div className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 shadow-sm md:max-w-[72%] ${outbound ? 'rounded-br-md bg-brand-600 text-white' : 'rounded-bl-md border bg-card text-foreground'} ${message.status === 'failed' ? 'ring-1 ring-red-400' : ''}`}>
                             {outbound && (
                               <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-[10px] text-white/90">
@@ -1187,7 +1315,6 @@ export function InboxClient({
                         </div>
                       );
                     })}
-                    <div ref={endRef} />
                   </div>
                 )}
                 {correcting && (

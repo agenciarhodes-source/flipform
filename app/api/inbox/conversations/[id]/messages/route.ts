@@ -3,24 +3,48 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { withPermission } from '@/lib/rbac-server';
 import { findAccessibleInboxConversation } from '@/lib/inbox/access';
+import { compareMessages, INBOX_MESSAGES_PAGE_SIZE, splitMessagePage } from '@/lib/inbox/message-pages';
 
-export const GET = withPermission('INBOX_VIEW', async (_req: NextRequest, session, ctx: { params: { id: string } }) => {
+export const GET = withPermission('INBOX_VIEW', async (req: NextRequest, session, ctx: { params: { id: string } }) => {
   const conversation = await findAccessibleInboxConversation(session, ctx.params.id);
   if (!conversation) {
     return NextResponse.json({ error: 'Conversa não encontrada.' }, { status: 404 });
   }
 
-  const messageRows = await prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+  const before = req.nextUrl.searchParams.get('before');
+  if (before !== null) {
+    if (!before || before.length > 128) {
+      return NextResponse.json({ error: 'Cursor inválido.' }, { status: 400 });
+    }
+    const anchor = await prisma.message.findFirst({
+      where: { id: before, tenantId: session.tenantId, conversationId: conversation.id },
+      select: { id: true },
+    });
+    if (!anchor) return NextResponse.json({ error: 'Cursor inválido.' }, { status: 400 });
+  }
+
+  // Compare the actual database tuple, not timestamps round-tripped through JavaScript.
+  const cursorCondition = before === null ? Prisma.empty : Prisma.sql`
+    AND (COALESCE(provider_timestamp, created_at), created_at, id) < (
+      SELECT COALESCE(provider_timestamp, created_at), created_at, id
+      FROM public.messages
+      WHERE tenant_id = ${session.tenantId}
+        AND conversation_id = ${conversation.id}
+        AND id = ${before}
+    )`;
+  const rows = await prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
     SELECT id
     FROM public.messages
     WHERE tenant_id = ${session.tenantId}
       AND conversation_id = ${conversation.id}
+      ${cursorCondition}
     ORDER BY
       COALESCE(provider_timestamp, created_at) DESC,
       created_at DESC,
       id DESC
-    LIMIT 200
+    LIMIT ${INBOX_MESSAGES_PAGE_SIZE + 1}
   `);
+  const { page: messageRows, hasMore } = splitMessagePage(rows);
 
   const selectedMessages = messageRows.length > 0
     ? await prisma.message.findMany({
@@ -63,14 +87,7 @@ export const GET = withPermission('INBOX_VIEW', async (_req: NextRequest, sessio
           }
         : null,
     }))
-    .sort((left, right) => {
-      const leftTime = (left.providerTimestamp ?? left.createdAt).getTime();
-      const rightTime = (right.providerTimestamp ?? right.createdAt).getTime();
-      if (leftTime !== rightTime) return leftTime - rightTime;
-      const createdDelta = left.createdAt.getTime() - right.createdAt.getTime();
-      if (createdDelta !== 0) return createdDelta;
-      return left.id.localeCompare(right.id);
-    });
+    .sort(compareMessages);
 
   // Corrections of messages the team sent: the bubble shows the latest text, marked "editada".
   const ids = messages.map((message) => message.id);
@@ -84,6 +101,7 @@ export const GET = withPermission('INBOX_VIEW', async (_req: NextRequest, sessio
 
   return NextResponse.json({
     conversation,
+    hasMore,
     messages: messages.map((message) => {
       const edit = editOf.get(message.id);
       return edit ? { ...message, originalText: message.text, text: edit.text, editCount: edit.count } : message;
