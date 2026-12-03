@@ -41,5 +41,6 @@ export function operationQaRequestPermitted(env:Env,hostname:string,method:strin
   // Do not exempt auth, public webhooks, M2M, admin or Next server-rendered routes.
   // Fixtures must provision authenticated sessions out of band on the disposable runner.
   if(!operationQaAllowed(env,hostname))return false;
-  return operationQaApiPermitted(env,hostname,method,path);
+  // Exact paths only: a dynamic legacy route pattern can also match an unreviewed static route.
+  return method==='GET' && ['/api/operation-access/qa/read','/api/operation-access/qa/metrics'].includes(path);
 }
