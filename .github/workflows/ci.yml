@@ -264,6 +264,7 @@ jobs:
           NODE_OPTIONS: --conditions=react-server
         run: |
           node scripts/assert-ci-local-db.mjs flipform_ci
+          PGPASSWORD=postgres psql -X -h 127.0.0.1 -p 5432 -U postgres -d flipform_ci -v ON_ERROR_STOP=1 --single-transaction -f prisma/migrations/20261203153000_gojus_personal_credential_lifecycle/migration.sql
           npx tsx --test tests/universal-connectors-registry.integration.test.ts
 
       - name: PR-C sync fixture integration (disposable PostgreSQL)

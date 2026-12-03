@@ -3,15 +3,44 @@ import {Prisma} from '@prisma/client';
 import {prisma} from '@/lib/prisma';
 import {tenantHasFeature} from '@/lib/billing/tenant-features';
 import {currentVaultKey,sealCredential} from '@/lib/universal-connectors/vault';
-import {GOJUS_LOGIN_URL,personalAccountConfig,personalAccountScope,personalVaultBinding,accountMutation} from './personal-account-rules';
+import {GOJUS_LOGIN_URL,personalAccountConfig,personalProductionConfig,personalAccountEntitlement,personalAccountScope,personalVaultBinding,accountMutation} from './personal-account-rules';
 type Actor={tenantId:string;userId:string;role:string};
 const serializable={isolationLevel:Prisma.TransactionIsolationLevel.Serializable} as const;
-async function assertAccess(actor:Actor){
-  if(actor.role!=='developer'||!actor.userId||!await tenantHasFeature(actor.tenantId,'gojus_robot'))throw Error('Unavailable');
+export async function personalAccountsAuthorized(actor:Actor){
+  const feature=personalAccountEntitlement(process.env,actor.tenantId);
+  return actor.role==='developer'&&!!actor.userId&&!!feature&&await tenantHasFeature(actor.tenantId,feature);
 }
-function available(){
-  if(!personalAccountConfig(process.env))return false;
-  try{currentVaultKey();return true;}catch{return false;}
+async function assertAccess(actor:Actor){
+  if(!await personalAccountsAuthorized(actor))throw Error('Unavailable');
+}
+function accountVaultKey(actor:Actor){
+  if(personalAccountConfig(process.env))return currentVaultKey();
+  if(!personalProductionConfig(process.env,actor.tenantId))throw Error('Unavailable');
+  return currentVaultKey({
+    UNIVERSAL_CONNECT_VAULT_KEY:process.env.GOJUS_PRODUCTION_VAULT_KEY,
+    UNIVERSAL_CONNECT_VAULT_KEY_ID:process.env.GOJUS_PRODUCTION_VAULT_KEY_ID
+  });
+}
+async function lifecycleGuardInstalled(db:Pick<Prisma.TransactionClient,'$queryRaw'>){
+  const rows=await db.$queryRaw<Array<{installed:boolean}>>`
+    SELECT EXISTS (
+      SELECT 1 FROM pg_catalog.pg_trigger t
+      JOIN pg_catalog.pg_proc p ON p.oid=t.tgfoid
+      JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+      WHERE t.tgrelid='public.tenant_users'::regclass
+        AND t.tgname='gojus_personal_credential_membership_guard'
+        AND t.tgenabled IN ('O','A') AND NOT t.tgisinternal
+        AND p.proname='revoke_gojus_personal_credential_on_membership_change'
+        AND n.nspname='public'
+    ) AS installed`;
+  return rows[0]?.installed===true;
+}
+async function available(actor:Actor){
+  try{
+    accountVaultKey(actor);
+    // The old synthetic staging test remains usable; production requires lifecycle DDL.
+    return !personalProductionConfig(process.env,actor.tenantId)||await lifecycleGuardInstalled(prisma);
+  }catch{return false;}
 }
 export async function personalAccountsView(actor:Actor){
   await assertAccess(actor);
@@ -19,7 +48,7 @@ export async function personalAccountsView(actor:Actor){
   if(members.length>500)throw Error('Unavailable');
   const scopes=members.map(m=>personalAccountScope(actor.tenantId,m));
   const rows=await prisma.universalConnection.findMany({where:{tenantId:actor.tenantId,providerId:'gojus_browser',enabled:false,revokedAt:null,authMethod:{in:scopes.map(s=>s.authMethod)}},select:{authMethod:true,credential:{select:{updatedAt:true}}}});
-  return {available:available(),url:GOJUS_LOGIN_URL,testAvailable:false,accounts:members.map((m,i)=>{
+  return {available:await available(actor),url:GOJUS_LOGIN_URL,testAvailable:false,accounts:members.map((m,i)=>{
     const found=rows.filter(r=>r.authMethod===scopes[i]!.authMethod);
     const credential=found.length===1?found[0]!.credential:null;
     return {memberId:m.id,name:m.user.name,saved:!!credential,status:found.length>1?'conflict':credential?'saved':'not_configured',updatedAt:credential?.updatedAt.toISOString()||null};
@@ -28,8 +57,14 @@ export async function personalAccountsView(actor:Actor){
 export async function mutatePersonalAccount(actor:Actor,input:unknown){
   await assertAccess(actor);
   const parsed=accountMutation(input);
-  if(!parsed||!available())throw Error('Unavailable');
+  if(!parsed||!await available(actor))throw Error('Unavailable');
   await prisma.$transaction(async tx=>{
+    if(personalProductionConfig(process.env,actor.tenantId)){
+      if(!await lifecycleGuardInstalled(tx))throw Error('Unavailable');
+      const now=new Date();
+      const grant=await tx.tenantEntitlementGrant.findFirst({where:{tenantId:actor.tenantId,feature:'gojus_personal_accounts',enabled:true,revokedAt:null,startsAt:{lte:now},expiresAt:{gt:now}},select:{approvedBy:true,reason:true}});
+      if(!grant?.approvedBy.trim()||!grant.reason.trim())throw Error('Unavailable');
+    }
     // Serialize changes to a given membership, including concurrent first saves.
     const locked=await tx.$queryRaw<Array<{id:string}>>`SELECT id FROM tenant_users WHERE tenant_id=${actor.tenantId} AND id=${parsed.memberId} FOR UPDATE`;
     if(locked.length!==1)throw Error('Unavailable');
@@ -48,7 +83,7 @@ export async function mutatePersonalAccount(actor:Actor,input:unknown){
       return;
     }
     const row=rows[0]||await tx.universalConnection.create({data:{tenantId:where.tenantId,providerId:where.providerId,authMethod:where.authMethod,enabled:false},select:{id:true}});
-    const envelope=sealCredential(JSON.stringify(parsed.login),personalVaultBinding(actor.tenantId,member,row.id),currentVaultKey());
+    const envelope=sealCredential(JSON.stringify(parsed.login),personalVaultBinding(actor.tenantId,member,row.id),accountVaultKey(actor));
     await tx.universalConnectionCredential.upsert({where:{tenantId_connectionId:{tenantId:actor.tenantId,connectionId:row.id}},create:{tenantId:actor.tenantId,connectionId:row.id,...envelope},update:envelope});
     await tx.universalConnectionAudit.create({data:{tenantId:actor.tenantId,connectionId:row.id,actorUserId:actor.userId,action:'gojus.personal_credential.saved'}});
   },serializable);

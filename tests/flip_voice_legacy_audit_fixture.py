@@ -1,7 +1,7 @@
 """Historical fixture for PR00/PR01-only security audit regressions.
 
 PR00 auditor intentionally recognizes 92 baseline + 10 PR01 models. These
-regression tests MUST use the historical candidate, not the current 108-model
+regression tests MUST use the historical candidate, not the evolving application
 schema. Real Flip Voice schema and migration are independently verified by
 tests/test_flip_voice_schema_static.py and require separate release approval.
 
@@ -45,7 +45,66 @@ UNIVERSAL_MODELS = {"UniversalConnection": "universal_connections", "UniversalCo
 SYNC_MODELS = {"UniversalSyncRun": "universal_sync_runs", "UniversalDataRecord": "universal_data_records"}
 ADS_MODELS = {"FlipAdsCampaignDraft": "flip_ads_campaign_drafts", "FlipAdsDraftAudit": "flip_ads_draft_audits"}
 CATALOG_MODELS = {"PlatformCatalogApp": "platform_catalog_apps", "PlatformCatalogAudit": "platform_catalog_audits"}
-CURRENT_MODEL_COUNT = 111 + len(UNIVERSAL_MODELS) + len(POST_VOICE_MODELS) + len(SYNC_MODELS) + len(ADS_MODELS) + len(CATALOG_MODELS)
+# Exact approved operations schema from the additive reserved-operation release.
+# Compare full normalized blocks, not just counts or table names.
+OPERATION_MODELS = {
+    "OperationAccessConfig": """model OperationAccessConfig {
+  tenantId String @id @map("tenant_id")
+  enabled Boolean @default(false)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  operations ReservedOperation[]
+  restrictions OperationMemberRestriction[]
+
+  @@map("operation_access_configs")
+}""",
+    "ReservedOperation": """model ReservedOperation {
+  tenantId String @map("tenant_id")
+  pipelineId String @map("pipeline_id")
+  whatsappConnectionId String @map("whatsapp_connection_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  config OperationAccessConfig @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+  pipeline Pipeline @relation(fields: [tenantId, pipelineId], references: [tenantId, id], onDelete: Restrict)
+  whatsapp TenantWhatsAppConnection @relation(fields: [tenantId, whatsappConnectionId], references: [tenantId, id], onDelete: Restrict)
+  grants OperationMemberGrant[]
+
+  @@id([tenantId, pipelineId])
+  @@unique([tenantId, whatsappConnectionId])
+  @@map("reserved_operations")
+}""",
+    "OperationMemberRestriction": """model OperationMemberRestriction {
+  tenantId String @map("tenant_id")
+  membershipId String @map("membership_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  config OperationAccessConfig @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+  membership TenantUser @relation(fields: [tenantId, membershipId], references: [tenantId, id], onDelete: Restrict)
+  grants OperationMemberGrant[]
+
+  @@id([tenantId, membershipId])
+  @@map("operation_member_restrictions")
+}""",
+    "OperationMemberGrant": """model OperationMemberGrant {
+  tenantId String @map("tenant_id")
+  membershipId String @map("membership_id")
+  pipelineId String @map("pipeline_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  revokedAt DateTime? @map("revoked_at")
+  restriction OperationMemberRestriction @relation(fields: [tenantId, membershipId], references: [tenantId, membershipId], onDelete: Restrict)
+  operation ReservedOperation @relation(fields: [tenantId, pipelineId], references: [tenantId, pipelineId], onDelete: Restrict)
+
+  @@id([tenantId, membershipId, pipelineId])
+  @@index([tenantId, pipelineId])
+  @@map("operation_member_grants")
+}""",
+}
+OPERATION_ADDITIONS = {
+    "Tenant": {"operationAccessConfig OperationAccessConfig?"},
+    "TenantUser": {"operationRestriction OperationMemberRestriction?", "@@unique([tenantId, id])"},
+    "Pipeline": {"reservedOperation ReservedOperation?", "@@unique([tenantId, id])"},
+    "TenantWhatsAppConnection": {"reservedOperation ReservedOperation?", "@@unique([tenantId, id])"},
+}
+CURRENT_MODEL_COUNT = len(OPERATION_MODELS) + 111 + len(UNIVERSAL_MODELS) + len(POST_VOICE_MODELS) + len(SYNC_MODELS) + len(ADS_MODELS) + len(CATALOG_MODELS)
 PROFILE_INVERSE = {"lines FlipVoiceLine[]"}
 CALL_INVERSE = {"line FlipVoiceLine?", "contactPermission FlipVoiceContactPermission?"}
 
@@ -56,6 +115,27 @@ def historical_pr01_candidate(current_schema: str) -> str:
     if len(model_names) != CURRENT_MODEL_COUNT or len(set(model_names)) != CURRENT_MODEL_COUNT:
         raise ValueError(f"Expected {CURRENT_MODEL_COUNT} explicitly approved models")
     projected = current_schema
+    # Isolate only the four reviewed operation models and exact added inverse/unique lines.
+    for model, approved in OPERATION_MODELS.items():
+        pattern = rf"(?ms)^model\s+{model}\s*\{{(.*?)^\}}\n?"
+        match = re.search(pattern, projected)
+        if not match or " ".join(match.group(0).split()) != " ".join(approved.split()):
+            raise ValueError(f"Missing or altered operation model: {model}")
+        projected, count = re.subn(pattern, "", projected, count=1)
+        if count != 1:
+            raise ValueError(f"Could not isolate operation model: {model}")
+    for model, fields in OPERATION_ADDITIONS.items():
+        pattern = rf"(?ms)(^model\s+{model}\s*\{{)(.*?)(^\}})"
+        match = re.search(pattern, projected)
+        if not match:
+            raise ValueError(f"Missing operation relation owner: {model}")
+        body = match.group(2)
+        for field in sorted(fields):
+            exact = rf"(?m)^[ \t]+{re.escape(field)}[ \t]*\n"
+            if len(re.findall(exact, body)) != 1:
+                raise ValueError(f"Missing or duplicate operation addition: {model}.{field}")
+            body = re.sub(exact, "", body, count=1)
+        projected = projected[:match.start(2)] + body + projected[match.end(2):]
     # Only the explicitly approved PR-C relation chain may be projected out.
     sync_relations = {
         "UniversalConnection": {"syncRuns UniversalSyncRun[]"},

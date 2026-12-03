@@ -16,7 +16,7 @@ import { WhatsAppNumbersCard } from './whatsapp-numbers-card';
 import { WhatsAppTemplatesCard } from './whatsapp-templates-card';
 import { InstagramBusinessLoginCard } from './instagram-business-login-card';
 import { GoJusIntegrationCard } from './gojus-integration-card';
-import { tenantHasFeature } from '@/lib/billing/tenant-features';
+import { personalAccountsAuthorized } from '@/lib/gojus/personal-account-vault';
 import { personalAccountConfig } from '@/lib/gojus/personal-account-rules';
 import { tenantPlanSlug } from '@/lib/session-access';
 import { isInboxOnlyPlan } from '@/lib/billing/inbox-plan-rules';
@@ -36,7 +36,7 @@ export default async function IntegrationsPage({searchParams}: {searchParams: Pr
   const inboxOnly = session.globalRole !== 'platform_admin' && isInboxOnlyPlan(planSlug);
   const access = inboxOnly ? {universal:false,api:false} : await getWorkspace360Access(session);
   const sandbox = !inboxOnly && session.role === 'developer' && sandboxAvailable(session.tenantId);
-  const gojus = !inboxOnly && session.role === 'developer' && await tenantHasFeature(session.tenantId, 'gojus_robot');
+  const gojus = !inboxOnly && session.role === 'developer' && await personalAccountsAuthorized(session);
   const gojusQa = gojus && planSlug === 'gojus-qa' && personalAccountConfig(process.env);
   const entries = visibleApps(catalog.apps,planSlug,access.universal,inboxOnly,gojusQa);
   if (params.app === undefined) {

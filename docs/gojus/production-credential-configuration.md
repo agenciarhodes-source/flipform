@@ -1,0 +1,14 @@
+# GoJus — liberação de configuração individual em produção
+
+Este PR NÃO autoriza execução do GoJus, consulta CPF, upload ou lançamento. O armazenamento e a revogação manual de duas contas sintéticas foram homologados na empresa GoJus QA. A entrega acrescenta liberação de gestão de credenciais para uma única empresa explicitamente autorizada, inicialmente Junqueira Advogados.
+
+## Checklist de liberação (não executado por este PR)
+1. CI e aprovação humana, deploy do código com flags OFF.
+2. Revisar e ensaiar a migration de lifecycle em banco isolado. Aplicar somente após aprovação operacional, com backup e identificação exata do banco. A migration não altera leads, usuários ou planos existentes, apenas adiciona função/trigger; nas futuras mudanças de membership remove o ciphertext da conexão específica e registra auditoria de sistema. O teste de CI usa PostgreSQL descartável.
+3. Confirmar UUID imutável da Junqueira, status, plano e acesso Desenvolvedor ativo com MFA. Autorizar a feature gojus_personal_accounts (grant específico com aprovador, justificativa e validade). Não conceder gojus_robot para habilitar esta configuração.
+4. Somente no projeto principal flipform, ambiente Production, configurar GOJUS_PRODUCTION_VAULT_KEY (32 bytes base64url, Sensitive, chave nova separada de staging e de outros conectores) e GOJUS_PRODUCTION_VAULT_KEY_ID (identificador versionado). Guardar chave em gestor de segredos aprovado; nunca no chat ou logs. Configurar GOJUS_PERSONAL_ACCOUNTS_PRODUCTION_TENANT_ID com UUID confirmado, GOJUS_PERSONAL_ACCOUNTS_PRODUCTION_ENABLED=1; manter FLIP_BROWSER_QA_ENABLED, GOJUS_LOGIN_CONFIG_ENABLED, GOJUS_LOGIN_TEST_ENABLED e GOJUS_PILOT_FIXTURE_ENABLED explicitamente 0. Não habilitar GOJUS_PERSONAL_ACCOUNTS_ENABLED de staging em produção.
+5. Redeploy revisado, confirmar o guard ativo e chave válida; seleção da Junqueira via acesso habitual de Desenvolvedor, plano e catálogo normais. Verificar que outra empresa e outros perfis não conseguem acessar API. Salvar somente credenciais autorizadas pelo titular e permitidas pelo fornecedor.
+6. Em caso de incidente, desabilitar a flag, revogar o grant e remover as credenciais conforme procedimento de segurança. Revogação local não modifica a senha no GoJus.
+
+## Limites
+A nova configuração em produção exige o guard de lifecycle no banco, a chave própria e as flags explícitas. O guard revoga quando muda status, role ou identidade da membership ou quando ela é removida, impedindo reutilização após reativação. O autor de auditoria do trigger é um identificador de sistema, não uma atribuição de ação a um usuário humano. Não existe leitura de segredo pelo worker neste PR. A autenticação externa, restrição de rede, recuperação de credenciais, kill switch de execução real e lançamentos continuam pendentes. Não copiar dados ou segredos de QA para produção.
