@@ -3,7 +3,7 @@ import test from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { readOperationResource } from '../lib/operation-access/qa-read';
-import { isDisposableOperationDb, operationQaAllowed, parseOperationReadQuery } from '../lib/operation-access/qa-read-policy';
+import { isDisposableOperationDb, operationQaAllowed, operationQaApiPermitted, parseOperationReadQuery } from '../lib/operation-access/qa-read-policy';
 
 test('QA route rejects hosted, nonlocal database, and arbitrary query scope', () => {
   const url = 'postgresql://postgres:postgres@127.0.0.1:5432/flipform_ci?schema=public';
@@ -81,4 +81,20 @@ test('PostgreSQL: reserved pipeline, ownership, direct IDs, number pairing, revo
   } catch (e) {
     if (e !== rollback) throw e;
   } finally { await db.$disconnect(); }
+});
+
+test('QA session wrapper fence permits only reviewed exact GET routes', () => {
+  const url='postgresql://postgres:postgres@127.0.0.1:5432/flipform_ci?schema=public';
+  const env={CI:'true',CC02_OPERATION_QA_ENABLED:'1',DATABASE_URL:url,DIRECT_URL:url};
+  for(const path of ['/api/pipelines','/api/leads','/api/inbox/conversations','/api/operation-access/qa/read','/api/pipelines/id-1','/api/leads/id-2']){
+    assert.equal(operationQaApiPermitted(env,'localhost','GET',path),true);
+    for(const method of ['POST','PUT','PATCH','DELETE','HEAD'])assert.equal(operationQaApiPermitted(env,'localhost',method,path),false);
+  }
+  for(const path of ['/api/dashboard','/api/leads/id-2/notes','/api/inbox/conversations/id-1','/api/leads/export/all','/api/leads/id%2F2','/api/integrations/cessao-credit/config','/api/pipelines/']){
+    assert.equal(operationQaApiPermitted(env,'localhost','GET',path),false);
+  }
+  assert.equal(operationQaApiPermitted(env,'remote.invalid','GET','/api/leads'),false);
+  assert.equal(operationQaApiPermitted({...env,DIRECT_URL:'postgresql://postgres:x@remote:5432/flipform_ci'},'localhost','GET','/api/leads'),false);
+  assert.equal(operationQaApiPermitted({...env,CC02_OPERATION_QA_ENABLED:'0'},'localhost','POST','/api/leads'),true);
+  assert.equal(operationQaApiPermitted({...env,VERCEL:'1'},'example.invalid','POST','/api/leads'),true);
 });

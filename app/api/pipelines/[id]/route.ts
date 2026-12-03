@@ -1,3 +1,4 @@
+import { operationQaDetail } from '@/lib/operation-access/qa-detail';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { withPermission } from '@/lib/rbac-server';
@@ -5,6 +6,8 @@ import { logAudit } from '@/lib/audit';
 import { pipelineUpdateSchema } from '@/lib/schemas-pipelines';
 
 export const GET = withPermission('PIPELINES_VIEW', async (_req, session, ctx: { params: { id: string } }) => {
+  const qa = await operationQaDetail(session, _req.nextUrl.hostname, 'pipelines', ctx.params.id);
+  if (qa) return qa;
   const pipeline = await prisma.pipeline.findFirst({
     where: { id: ctx.params.id, tenantId: session.tenantId },
     include: {
