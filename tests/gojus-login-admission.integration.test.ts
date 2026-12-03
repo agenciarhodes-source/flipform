@@ -50,3 +50,29 @@ test('GoJus admission: default denial, global concurrency, tenant quota, revocat
       assert.equal(await admitGoJusLogin('gojus-ci-a',failing),false);
     }finally{await clean();await Promise.all([a.$disconnect(),b.$disconnect()]);}
 });
+
+import {reserveTransportFixture,consumeTransportFixture,transportFixtureTicketKey,transportFixtureCooldownKey} from '../lib/gojus/transport-fixture-admission';
+test('synthetic transport tickets are persistent, single-use, expire and reject concurrent replay',{skip:process.env.CI!=='true'},async()=>{
+  disposableOnly();
+  const a=new PrismaClient(),b=new PrismaClient();
+  const t=Date.now()-100;
+  const ticket={issuer:'flipform-staging-test-agenciarhodes-2076s-projects.vercel.app',runId:'1'.repeat(32),issuedAtMs:t,expiresAtMs:t+20_000,packetSignature:'a'.repeat(64)};
+  const other={...ticket,runId:'2'.repeat(32),packetSignature:'b'.repeat(64)};
+  const expired={...ticket,runId:'3'.repeat(32),issuedAtMs:t-40_000,expiresAtMs:t-20_000};
+  const ids=[transportFixtureCooldownKey,...[ticket,other,expired].map(transportFixtureTicketKey)];
+  const clean=()=>a.rateLimitBucket.deleteMany({where:{keyHash:{in:ids}}});
+  try{
+    await clean();
+    assert.equal(await consumeTransportFixture(ticket,a),false);
+    assert.equal(await reserveTransportFixture(expired,a),false);
+    assert.equal(await reserveTransportFixture(ticket,a),true);
+    assert.equal(await reserveTransportFixture(other,b),false);
+    assert.equal(await consumeTransportFixture(other,b),false);
+    const attempts=await Promise.all([consumeTransportFixture(ticket,a),consumeTransportFixture(ticket,b)]);
+    assert.equal(attempts.filter(Boolean).length,1);
+    assert.equal(await consumeTransportFixture(ticket,b),false);
+    assert.equal(await reserveTransportFixture(ticket,a),false);
+    const row=await a.rateLimitBucket.findUniqueOrThrow({where:{keyHash:transportFixtureTicketKey(ticket)}});
+    assert.equal(row.count,1);
+  }finally{await clean();await Promise.all([a.$disconnect(),b.$disconnect()]);}
+});
