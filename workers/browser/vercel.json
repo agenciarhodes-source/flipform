@@ -10,6 +10,9 @@
     },
     "api/login-pilot-stop.mjs": {
       "maxDuration": 90
+    },
+    "api/credential-transport-fixture.mjs": {
+      "maxDuration": 15
     }
   }
 }

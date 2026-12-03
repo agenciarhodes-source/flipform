@@ -87,6 +87,9 @@ GUARDED = {
     "diagnostics/flip-pdf/route.ts": "stagingPdfDiagnosticAllowed(process.env,req.nextUrl.hostname)",
     "diagnostics/flip-pdf-r2/route.ts": "stagingPdfR2DiagnosticAllowed(process.env,req.nextUrl.hostname)",
     "diagnostics/flip-browser/route.ts": "stagingBrowserQaAllowed(process.env,req.nextUrl.hostname)",
+    # GoJus synthetic machine callback: staging-only config, bearer, signed claim,
+    # QA entitlement and persistent single-use consumption (tested below).
+    "integrations/gojus/transport-fixture/consume/route.ts": "if(!validConsumeClaim(config,claim))return deny()",
     # PR01 Phase 1: always 404 when OFF; 503 when no M2M repository exists.
     "v1/status/route.ts": "apiV1Enabled(process.env)",
     # M2M route: bearer identity, tenant entitlement and distributed quota on every GET.
@@ -223,3 +226,28 @@ def test_r2_qa_does_not_use_operational_storage_or_customer_input():
     assert "randomUUID()" in qa and "digest(original)!==FIXTURE_HASH" in qa
     assert "digest(output)!==result.sha256" in qa
     assert "head.status===404" in qa and "Promise.allSettled" in qa
+
+
+def test_gojus_transport_consume_authenticates_before_database_access():
+    route = (API / "integrations/gojus/transport-fixture/consume/route.ts").read_text(encoding="utf-8")
+    policy = (ROOT / "workers/browser/transport-fixture-policy.mjs").read_text(encoding="utf-8")
+    stages = [
+        "const config=transportConfig(process.env,url.hostname)",
+        "!transportBearer(config,req.headers.get('authorization'))",
+        "const raw=await req.text()",
+        "if(!validConsumeClaim(config,claim))return deny()",
+        "await prisma.tenant.findUnique",
+        "if(qa?.status!=='active'||!await tenantHasFeature(qa.id,'gojus_robot'))return deny()",
+        "if(!await consumeTransportFixture(claim))return deny()",
+        "status:204",
+    ]
+    positions = [route.index(stage) for stage in stages]
+    assert positions == sorted(positions)
+    assert "url.protocol!=='https:'" in route
+    assert "where:{slug:'gojus-qa'}" in route
+    assert "status:404" in route and "catch{return deny();}" in route
+    assert "env.GOJUS_TRANSPORT_FIXTURE_ENABLED!=='1'" in policy
+    assert "env.GOJUS_LOGIN_CONFIG_ENABLED!=='0'" in policy
+    assert "env.GOJUS_LOGIN_TEST_ENABLED!=='0'" in policy
+    assert "(!worker&&hostname!==host)" in policy
+    assert "safeEqual(c.signature,hmac(config.key,'consume'" in policy

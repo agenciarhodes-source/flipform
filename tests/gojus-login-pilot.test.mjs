@@ -94,3 +94,37 @@ test('stalled request stream fails closed within the deadline',async()=>{
   const request=new Request('https://fixture.invalid/api',{method:'POST',body:new ReadableStream({}),duplex:'half'});
   assert.equal(await emptyPilotPost(request,20),false);
 });
+
+import {transportConfig,transportBearer,issueTransportFixture,validTransportPacket,verifyTransportFixture,makeConsumeClaim,validConsumeClaim,makeTransportReceipt,validTransportReceipt,TRANSPORT_TTL_MS} from '../workers/browser/transport-fixture-policy.mjs';
+const fixtureIssuer='flipform-staging-test-agenciarhodes-2076s-projects.vercel.app';
+const fixtureEnv={...env,VERCEL_URL:fixtureIssuer,GOJUS_TRANSPORT_FIXTURE_ENABLED:'1',GOJUS_PILOT_FIXTURE_ENABLED:'0'};
+test('synthetic credential transport is disabled by default and restricted to isolated staging',()=>{
+  const issuer=transportConfig(fixtureEnv,fixtureIssuer);
+  const receiver=transportConfig({...fixtureEnv,VERCEL_URL:env.VERCEL_URL},undefined,true);
+  assert.ok(issuer&&receiver);
+  for(const patch of [{GOJUS_TRANSPORT_FIXTURE_ENABLED:'0'},{GOJUS_TRANSPORT_FIXTURE_ENABLED:undefined},{GOJUS_PILOT_FIXTURE_ENABLED:'1'},{GOJUS_LOGIN_TEST_ENABLED:'1'},{GOJUS_LOGIN_CONFIG_ENABLED:'1'},{FLIP_BROWSER_QA_ENABLED:'1'},{VERCEL_ENV:'preview'},{VERCEL_URL:'flipform-test-agenciarhodes-2076s-projects.vercel.app'}])assert.equal(transportConfig({...fixtureEnv,...patch},fixtureIssuer),null);
+  assert.equal(transportConfig(fixtureEnv,'flipform-staging.vercel.app'),null);
+  assert.equal(transportBearer(receiver,'Bearer '+receiver.token),true);
+  assert.equal(transportBearer(receiver,'Bearer '+'é'.repeat(receiver.token.length)),false);
+});
+test('encrypted fixture binds immutable issuer, expiry, purpose, ciphertext, and receipt',()=>{
+  const issuer=transportConfig(fixtureEnv,fixtureIssuer);
+  const receiver=transportConfig({...fixtureEnv,VERCEL_URL:env.VERCEL_URL},undefined,true);
+  const p=issueTransportFixture(issuer,now),q=issueTransportFixture(issuer,now);
+  assert.notEqual(p.runId,q.runId);
+  assert.equal(p.expiresAtMs-p.issuedAtMs,TRANSPORT_TTL_MS);
+  assert.equal(JSON.stringify(p).includes('synthetic-'),false);
+  assert.equal(verifyTransportFixture(receiver,p,now),true);
+  assert.equal(verifyTransportFixture(receiver,p,now+TRANSPORT_TTL_MS),false);
+  for(const patch of [{issuer:'https://evil.invalid'},{runId:q.runId},{ciphertext:q.ciphertext},{tag:q.tag},{iv:q.iv},{signature:q.signature},{password:'not allowed'},{issuedAtMs:now+1}])assert.equal(validTransportPacket(receiver,{...p,...patch},now),false);
+  const claim=makeConsumeClaim(receiver,p,now);
+  assert.equal(validConsumeClaim(issuer,claim,now),true);
+  assert.equal(validConsumeClaim(issuer,p,now),false);
+  assert.equal(validConsumeClaim(issuer,{...claim,packetSignature:q.signature},now),false);
+  assert.equal(validConsumeClaim(issuer,claim,now+TRANSPORT_TTL_MS),false);
+  assert.equal(validConsumeClaim({...issuer,host:fixtureIssuer.replace('-test-','-other-')},claim,now),false);
+  const receipt=makeTransportReceipt(receiver,p);
+  assert.equal(validTransportReceipt(issuer,p,receipt),true);
+  assert.equal(validTransportReceipt(issuer,q,receipt),false);
+  assert.equal(validTransportReceipt(issuer,p,{...receipt,externalLogin:true}),false);
+});
