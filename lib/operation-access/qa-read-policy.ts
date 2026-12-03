@@ -31,6 +31,15 @@ export function parseOperationReadQuery(params: URLSearchParams): ReadQuery | nu
 export function operationQaApiPermitted(env:Env,hostname:string,method:string,path:string):boolean {
   if(env.CI!=='true'||env.CC02_OPERATION_QA_ENABLED!=='1'||env.VERCEL==='1'||env.VERCEL_ENV)return true;
   if(!operationQaAllowed(env,hostname)||method!=='GET')return false;
-  return ['/api/pipelines','/api/leads','/api/inbox/conversations','/api/operation-access/qa/read'].includes(path) ||
+  return ['/api/pipelines','/api/leads','/api/inbox/conversations','/api/operation-access/qa/read','/api/operation-access/qa/metrics'].includes(path) ||
     /^\/api\/(?:pipelines|leads)\/[A-Za-z0-9_-]{1,200}$/.test(path);
+}
+
+/** Explicitly requested local API-only rehearsal; all SSR, callbacks and other routes denied. */
+export function operationQaRequestPermitted(env:Env,hostname:string,method:string,path:string):boolean {
+  if(env.CI!=='true'||env.CC02_OPERATION_QA_ENABLED!=='1'||env.VERCEL==='1'||env.VERCEL_ENV)return true;
+  // Do not exempt auth, public webhooks, M2M, admin or Next server-rendered routes.
+  // Fixtures must provision authenticated sessions out of band on the disposable runner.
+  if(!operationQaAllowed(env,hostname))return false;
+  return operationQaApiPermitted(env,hostname,method,path);
 }
