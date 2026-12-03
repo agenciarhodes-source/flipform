@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { randomUUID } from 'node:crypto';
+import { PrismaClient } from '@prisma/client';
+import { readOperationResource } from '../lib/operation-access/qa-read';
+import { isDisposableOperationDb, operationQaAllowed, parseOperationReadQuery } from '../lib/operation-access/qa-read-policy';
+
+test('QA route rejects hosted, nonlocal database, and arbitrary query scope', () => {
+  const url = 'postgresql://postgres:postgres@127.0.0.1:5432/flipform_ci?schema=public';
+  const env = { CI: 'true', CC02_OPERATION_QA_ENABLED: '1', DATABASE_URL: url, DIRECT_URL: url };
+  assert.equal(operationQaAllowed(env, 'localhost'), true);
+  assert.equal(operationQaAllowed({...env, VERCEL: '1'}, 'localhost'), false);
+  assert.equal(operationQaAllowed({...env, DIRECT_URL: 'postgresql://postgres:x@remote:5432/flipform_ci'}, 'localhost'), false);
+  assert.equal(operationQaAllowed(env, 'example.invalid'), false);
+  assert.equal(operationQaAllowed({...env, CC02_OPERATION_QA_ENABLED: '0'}, 'localhost'), false);
+  assert.equal(isDisposableOperationDb(url + '&host=remote'), false);
+  assert.deepEqual(parseOperationReadQuery(new URLSearchParams('resource=leads&id=abc')), {resource:'leads',id:'abc'});
+  for (const input of ['resource=leads&tenantId=b','resource=leads&resource=pipelines','resource=leads&id=','resource=leads&id=a&id=b','resource=messages']) {
+    assert.equal(parseOperationReadQuery(new URLSearchParams(input)), null);
+  }
+});
+
+test('PostgreSQL: reserved pipeline, ownership, direct IDs, number pairing, revocation', {skip: process.env.CI !== 'true'}, async () => {
+  if (!isDisposableOperationDb(process.env.DATABASE_URL) || !isDisposableOperationDb(process.env.DIRECT_URL)) throw new Error('Local QA database required');
+  const db = new PrismaClient();
+  const rollback = new Error('synthetic rollback');
+  const suffix = randomUUID().slice(0, 12);
+  try {
+    await db.$transaction(async tx => {
+      const a = await tx.tenant.create({data:{name:'QA synthetic A',slug:'cc02-qa-a-'+suffix}});
+      const b = await tx.tenant.create({data:{name:'QA synthetic B',slug:'cc02-qa-b-'+suffix}});
+      const makeMember = async (role:'owner'|'agent', label:string) => {
+        const u = await tx.user.create({data:{name:'QA '+label,email:label+'-'+suffix+'@example.invalid',passwordHash:'synthetic-unusable'}});
+        const m = await tx.tenantUser.create({data:{tenantId:a.id,userId:u.id,role}});
+        return {id:m.id,tenantId:a.id,userId:u.id,role};
+      };
+      const owner = await makeMember('owner','owner');
+      const sales = await makeMember('agent','sales');
+      const credit = await makeMember('agent','credit');
+      const sp = await tx.pipeline.create({data:{tenantId:a.id,name:'Sales'}});
+      const cp = await tx.pipeline.create({data:{tenantId:a.id,name:'Credit'}});
+      const bp = await tx.pipeline.create({data:{tenantId:b.id,name:'Other tenant'}});
+      const ss = await tx.pipelineStage.create({data:{pipelineId:sp.id,name:'New',orderIndex:0}});
+      const cs = await tx.pipelineStage.create({data:{pipelineId:cp.id,name:'New',orderIndex:0}});
+      const sw = await tx.tenantWhatsAppConnection.create({data:{tenantId:a.id,wabaId:'qa-'+suffix,phoneNumberId:'sales-'+suffix,connectedAt:new Date('2026-01-01')}});
+      const cw = await tx.tenantWhatsAppConnection.create({data:{tenantId:a.id,wabaId:'qa-'+suffix,phoneNumberId:'credit-'+suffix,connectedAt:new Date('2026-02-01')}});
+      await tx.operationAccessConfig.create({data:{tenantId:a.id,enabled:true}});
+      await tx.reservedOperation.create({data:{tenantId:a.id,pipelineId:cp.id,whatsappConnectionId:cw.id}});
+      await tx.operationMemberRestriction.create({data:{tenantId:a.id,membershipId:credit.id}});
+      await tx.operationMemberGrant.create({data:{tenantId:a.id,membershipId:credit.id,pipelineId:cp.id}});
+      const sl = await tx.lead.create({data:{tenantId:a.id,pipelineId:sp.id,stageId:ss.id,assignedTo:sales.userId,name:'Synthetic sales',phone:'000000000'}});
+      const cl = await tx.lead.create({data:{tenantId:a.id,pipelineId:cp.id,stageId:cs.id,assignedTo:credit.userId,name:'Synthetic credit',phone:'000000000'}});
+      const wrong = await tx.lead.create({data:{tenantId:a.id,pipelineId:sp.id,stageId:ss.id,assignedTo:credit.userId,name:'Wrong assigned operation'}});
+      const makeChat = async (channel:string, number:string|null, leadId:string, label:string) => {
+        const e = await tx.externalContactIdentity.create({data:{tenantId:a.id,channel,externalUserId:label+'-'+suffix}});
+        return tx.conversation.create({data:{tenantId:a.id,channel,externalContactIdentityId:e.id,whatsappConnectionId:number,leadId,assignedTo:credit.userId}});
+      };
+      const cc = await makeChat('whatsapp',cw.id,cl.id,'correct');
+      const cross = await makeChat('whatsapp',sw.id,cl.id,'cross');
+      const direct = await makeChat('instagram',null,cl.id,'direct');
+      const legacy = await makeChat('whatsapp',null,cl.id,'legacy');
+      const ids = async (identity:typeof owner, resource:'pipelines'|'leads'|'conversations',id?:string) =>
+        (await readOperationResource(tx,identity,{resource,id}))?.map(r=>r.id).sort() ?? null;
+      assert.deepEqual(await ids(owner,'pipelines'),[sp.id,cp.id].sort());
+      assert.deepEqual(await ids(sales,'pipelines'),[sp.id]);
+      assert.deepEqual(await ids(credit,'pipelines'),[cp.id]);
+      assert.deepEqual(await ids(credit,'pipelines',bp.id),[]);
+      assert.deepEqual(await ids(credit,'leads'),[cl.id]);
+      assert.deepEqual(await ids(credit,'leads',wrong.id),[]);
+      assert.deepEqual(await ids(sales,'leads',cl.id),[]);
+      assert.deepEqual(await ids(sales,'leads'),[sl.id]);
+      assert.deepEqual(await ids(credit,'conversations'),[cc.id]);
+      assert.deepEqual(await ids(sales,'conversations',cc.id),[]);
+      for (const chat of [cross,direct,legacy]) assert.deepEqual(await ids(credit,'conversations',chat.id),[]);
+      await tx.operationMemberGrant.update({where:{tenantId_membershipId_pipelineId:{tenantId:a.id,membershipId:credit.id,pipelineId:cp.id}},data:{revokedAt:new Date()}});
+      assert.equal(await ids(credit,'pipelines'),null);
+      assert.equal(await ids(credit,'leads'),null);
+      assert.equal(await ids(credit,'conversations'),null);
+      throw rollback;
+    },{timeout:30000});
+  } catch (e) {
+    if (e !== rollback) throw e;
+  } finally { await db.$disconnect(); }
+});
