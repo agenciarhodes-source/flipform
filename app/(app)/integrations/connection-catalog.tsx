@@ -8,12 +8,12 @@ import { CatalogAppIcon } from './catalog-app-icon';
 import { WHATSAPP_CONNECTION_CHANGED_EVENT, CATALOG_CONNECTION_CHANGED_EVENT } from './connection-events';
 import { WHATSAPP_NUMBERS_CHANGED } from './whatsapp-numbers-card';
 import { visibleApps, type PresentedApp } from '@/lib/integration-catalog/presentation';
-type Props = { apps: PresentedApp[]; catalogAvailable:boolean; planSlug:string|null; universal: boolean; sandbox: boolean; api: boolean; inboxOnly?: boolean; gojus: boolean;
+type Props = { apps: PresentedApp[]; catalogAvailable:boolean; planSlug:string|null; universal: boolean; sandbox: boolean; api: boolean; inboxOnly?: boolean; gojus: boolean; gojusQa?: boolean;
   status: { whatsapp: number | null; instagram: number | null; meta: number | null } };
 function savedStatus(count: number | null) {
   return count === null ? 'Status indisponível' : count === 0 ? 'Nenhum vínculo ativo registrado' : count + ' vínculo(s) ativo(s) registrado(s)';
 }
-export function ConnectionCatalog({ apps, catalogAvailable, planSlug, universal, sandbox, api, inboxOnly = false, gojus, status }: Props) {
+export function ConnectionCatalog({ apps, catalogAvailable, planSlug, universal, sandbox, api, inboxOnly = false, gojus, gojusQa = false, status }: Props) {
   const router = useRouter();
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -28,12 +28,12 @@ export function ConnectionCatalog({ apps, catalogAvailable, planSlug, universal,
       events.forEach(event => window.removeEventListener(event, refresh));
     };
   }, [router]);
-  const entries = visibleApps(apps,planSlug,universal,inboxOnly);
+  const entries = visibleApps(apps,planSlug,universal,inboxOnly,gojusQa);
   useEffect(() => {
     const legacy: Record<string,string> = {'#whatsapp-connection':'whatsapp','#whatsapp-templates':'whatsapp','#instagram-connection':'instagram','#meta-google-settings':'meta-ads','#google-funnel':'google-ads','#gojus-connection':'gojus','#universal-sandbox':'asaas','#flipform-api':'flipform-api'};
     const target=legacy[window.location.hash];
-    if (target && (target==='flipform-api' ? api : visibleApps(apps,planSlug,universal,inboxOnly).some(app=>app.id===target))) router.replace('/integrations?app='+encodeURIComponent(target));
-  },[router,apps,planSlug,universal,inboxOnly,api]);
+    if (target && (target==='flipform-api' ? api : visibleApps(apps,planSlug,universal,inboxOnly,gojusQa).some(app=>app.id===target))) router.replace('/integrations?app='+encodeURIComponent(target));
+  },[router,apps,planSlug,universal,inboxOnly,api,gojusQa]);
   const groups = [...new Set(entries.map(app=>app.category))];
   return <section className="space-y-4" aria-label="Catálogo de aplicativos">
     <p className="text-sm text-muted-foreground">Selecione um aplicativo para abrir suas configurações. Vínculos registrados não comprovam disponibilidade atual da API do fornecedor.</p>
@@ -43,7 +43,7 @@ export function ConnectionCatalog({ apps, catalogAvailable, planSlug, universal,
         const configurable = Boolean(app.anchor) || (app.id==='asaas' && sandbox) || (app.id==='gojus' && gojus);
         const info = app.id === 'whatsapp' ? savedStatus(status.whatsapp) : app.id === 'instagram' ? savedStatus(status.instagram) :
           app.id === 'meta-ads' ? savedStatus(status.meta) : app.id === 'google-ads' ? 'Configuração de conversões disponível' :
-          app.id === 'gojus' && gojus ? 'Configuração por navegador; sujeita à autorização do ambiente' :
+          app.id === 'gojus' && gojus ? 'Contas individuais; login automático sujeito à homologação' :
           app.id === 'asaas' && sandbox ? 'Somente ambiente de testes' : 'Conector ainda não homologado';
         return <Link key={app.id} href={'/integrations?app='+encodeURIComponent(app.id)} className="rounded-xl border bg-card p-4 flex flex-col gap-3 transition-colors hover:border-primary hover:bg-accent/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <div className="flex items-center gap-3"><CatalogAppIcon app={app}/><div><h3 className="font-semibold text-sm">{app.label}</h3><p className="text-xs text-muted-foreground">{app.description}</p></div></div>
