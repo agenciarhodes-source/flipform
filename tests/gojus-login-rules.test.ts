@@ -8,3 +8,46 @@ test('only exact authorized https URL and exact password accepted',()=>{
   assert.equal(validatedLogin({url:'https://other.example.com/login',email:'robot@example.com',password:'x'},url),null);
   assert.equal(validatedLogin({url,email:'robot@example.com',password:'\u0000'},url),null);
 });
+
+import {GOJUS_LOGIN_URL,personalAccountConfig,eligibleGoJusMember,personalAccountScope,personalVaultBinding,accountMutation,assignedGoJusMember} from '../lib/gojus/personal-account-rules';
+const member={id:'membership-a',tenantId:'tenant-a',userId:'user-a',role:'agent',status:'active'};
+const second={...member,id:'membership-b',userId:'user-b'};
+test('personal credentials are scoped to the exact active attendant membership',()=>{
+  const a=personalAccountScope('tenant-a',member);
+  assert.equal(a.providerId,'gojus_browser');
+  assert.equal(a.enabled,false);
+  assert.notEqual(a.authMethod,personalAccountScope('tenant-a',second).authMethod);
+  assert.notEqual(a.authMethod,personalAccountScope('tenant-a',{...member,id:'replacement-membership'}).authMethod);
+  assert.notDeepEqual(personalVaultBinding('tenant-a',member,'same-connection'),personalVaultBinding('tenant-a',second,'same-connection'));
+  for(const m of [{...member,status:'inactive'},{...member,role:'admin'},{...member,tenantId:'tenant-b'}]){
+    assert.equal(eligibleGoJusMember('tenant-a',m),false);
+    assert.throws(()=>personalAccountScope('tenant-a',m));
+  }
+});
+test('individual management stays disabled unless isolated staging is explicitly configured',()=>{
+  const env={VERCEL:'1',VERCEL_ENV:'production',VERCEL_URL:'flipform-staging-test-agenciarhodes-2076s-projects.vercel.app',GOJUS_PERSONAL_ACCOUNTS_ENABLED:'1',FLIP_BROWSER_QA_ENABLED:'0',GOJUS_LOGIN_CONFIG_ENABLED:'0',GOJUS_LOGIN_TEST_ENABLED:'0',GOJUS_PILOT_FIXTURE_ENABLED:'0'};
+  assert.equal(personalAccountConfig(env),true);
+  assert.equal(personalAccountConfig({}),false);
+  for(const patch of [{VERCEL_ENV:'preview'},{VERCEL_URL:'flipform.vercel.app'},{GOJUS_PERSONAL_ACCOUNTS_ENABLED:'0'},{GOJUS_LOGIN_CONFIG_ENABLED:'1'},{GOJUS_LOGIN_TEST_ENABLED:'1'},{FLIP_BROWSER_QA_ENABLED:'1'},{GOJUS_PILOT_FIXTURE_ENABLED:'1'}])assert.equal(personalAccountConfig({...env,...patch}),false);
+});
+test('credential mutations require an explicit membership, fixed URL and no extra fields',()=>{
+  const input={action:'save',memberId:member.id,url:GOJUS_LOGIN_URL,email:'qa@example.invalid',password:' synthetic '};
+  assert.equal(accountMutation(input)?.action,'save');
+  assert.equal(accountMutation({...input,url:'https://other.example.invalid/login'}),null);
+  assert.equal(accountMutation({...input,tenantId:'tenant-b'}),null);
+  assert.equal(accountMutation({...input,memberId:''}),null);
+  assert.equal(accountMutation({action:'test',memberId:member.id}),null);
+  assert.deepEqual(accountMutation({action:'remove',memberId:member.id}),{action:'remove',memberId:member.id});
+});
+test('future operations refuse missing, inactive, foreign or contradictory assignees',()=>{
+  const lead={tenantId:'tenant-a',assignedTo:member.userId};
+  const conversation={...lead};
+  assert.equal(assignedGoJusMember('tenant-a',lead,conversation,member),member.id);
+  assert.equal(assignedGoJusMember('tenant-a',lead,{...conversation,assignedTo:null},member),member.id);
+  assert.equal(assignedGoJusMember('tenant-a',lead,conversation,second),null);
+  assert.equal(assignedGoJusMember('tenant-a',lead,conversation,null),null);
+  assert.equal(assignedGoJusMember('tenant-a',lead,conversation,{...member,status:'inactive'}),null);
+  assert.equal(assignedGoJusMember('tenant-a',{...lead,assignedTo:null},conversation,member),null);
+  assert.equal(assignedGoJusMember('tenant-a',lead,{...conversation,assignedTo:second.userId},member),null);
+  assert.equal(assignedGoJusMember('tenant-a',{...lead,tenantId:'tenant-b'},conversation,member),null);
+});
