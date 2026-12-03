@@ -107,3 +107,16 @@ def test_production_gojus_is_storage_only_and_requires_lifecycle_guard():
     assert "testGoJusLogin" not in route
     assert "provider_id='gojus_browser'" in migration and "auth_method=account_scope" in migration
     assert "AFTER UPDATE OF id, tenant_id, user_id, role, status OR DELETE" in migration
+
+def test_shared_ai_query_slot_is_not_a_member_or_execution_endpoint():
+    card=read("app/(app)/integrations/gojus-integration-card.tsx")
+    vault=read("lib/gojus/personal-account-vault.ts")
+    rules=read("lib/gojus/personal-account-rules.ts")
+    assert "Conta da IA — Consultas globais" in card and "queryAccount" in card
+    assert "Execução e consultas reais ainda bloqueadas" in card
+    assert "browser_login:ai_query:v1" in rules
+    assert "parsed??queryAccountMutation(input)" in vault
+    assert "queryVaultBinding(actor.tenantId,row.id)" in vault
+    assert "gojus.ai_query_credential." in vault
+    assert "tenantUser.create" not in vault and "user.create" not in vault
+    assert "openCredential" not in vault and "fetch(" not in vault
