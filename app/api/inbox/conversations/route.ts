@@ -43,6 +43,7 @@ export const GET = withPermission('INBOX_VIEW', async (req: NextRequest, session
     .filter((number) => mayUseNumber(scope.numberScope, { channel: 'whatsapp', whatsappConnectionId: number.id }) && operationNumberVisible(operationScope, number.id))
     .map((number) => ({ id: number.id, name: numberDisplayName(number) }));
   const numberName = new Map(visibleNumbers.map((number) => [number.id, number.name]));
+  if (operationScope && rawNumber && !visibleNumbers.some(number => number.id === rawNumber)) return NextResponse.json({ error: 'Não encontrado.' }, { status: 404 });
   const filterNumber = visibleNumbers.some((number) => number.id === rawNumber) ? rawNumber : '';
 
   const where: Prisma.ConversationWhereInput = {
@@ -61,7 +62,7 @@ export const GET = withPermission('INBOX_VIEW', async (req: NextRequest, session
       ...(filterNumber ? [numberMatch(filterNumber, legacyNumberId)] : []),
     ],
   };
-  const numbers = visibleNumbers.length > 1 ? visibleNumbers : [];
+  const numbers = operationScope ? visibleNumbers : visibleNumbers.length > 1 ? visibleNumbers : [];
 
   const baseConversations = await prisma.conversation.findMany({
     where,
@@ -100,9 +101,8 @@ export const GET = withPermission('INBOX_VIEW', async (req: NextRequest, session
 
   const whatsappAi = await isWhatsAppAiEnabledForTenant(session.tenantId);
   const instagramAi = await isInstagramAiEnabledForTenant(session.tenantId);
-  if (operationScope?.kind === 'restricted') return NextResponse.json({ conversations: baseConversations.map(c => ({ ...c, messages: [], aiActive: false })), whatsappAi: { enabled: false }, instagramAi: { enabled: false }, numbers }, { headers: { 'Cache-Control': 'no-store' } });
   if (baseConversations.length === 0) {
-    return NextResponse.json({ conversations: [], whatsappAi, instagramAi, numbers });
+    return NextResponse.json({ conversations: [], whatsappAi: operationScope?.kind === 'restricted' ? { enabled: false } : whatsappAi, instagramAi: operationScope?.kind === 'restricted' ? { enabled: false } : instagramAi, numbers });
   }
 
   const conversationIds = baseConversations.map((conversation) => conversation.id);
@@ -188,7 +188,7 @@ export const GET = withPermission('INBOX_VIEW', async (req: NextRequest, session
       ...conversation,
       aiPausedByName: conversation.aiPausedBy ? pauserName.get(conversation.aiPausedBy) || null : null,
       // False when the AI is off for this contact (only test numbers, or switched off): the team attends.
-      aiActive: conversation.channel === 'whatsapp'
+      aiActive: operationScope?.kind === 'restricted' ? false : conversation.channel === 'whatsapp'
         ? aiAnswers(conversation.externalContactIdentity.externalUserId)
         : conversation.channel === 'instagram' && instagramAiAnswers(conversation.externalContactIdentity.username),
       messages: message ? [message] : [],
@@ -199,5 +199,5 @@ export const GET = withPermission('INBOX_VIEW', async (req: NextRequest, session
     };
   });
 
-  return NextResponse.json({ conversations, whatsappAi, instagramAi, numbers });
+  return NextResponse.json({ conversations, whatsappAi: operationScope?.kind === 'restricted' ? { enabled: false } : whatsappAi, instagramAi: operationScope?.kind === 'restricted' ? { enabled: false } : instagramAi, numbers });
 });
