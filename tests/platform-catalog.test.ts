@@ -32,3 +32,12 @@ test('input rejects provider URLs, duplicate plans and invalid images',()=>{
   assert.ok(validateIcon(png.toString('base64')));
   png.writeUInt32BE(257,16);assert.equal(validateIcon(png.toString('base64')),null);
 });
+
+test('dedicated QA plan shows only authorized GoJus, never other connectors',()=>{
+  const apps=defaultApps();
+  assert.deepEqual(visibleApps(apps,'gojus-qa',false,false),[]);
+  assert.deepEqual(visibleApps(apps,'gojus-qa',false,false,true).map(x=>x.id),['gojus']);
+  assert.deepEqual(visibleApps(apps,'gojus-qa',false,true,true),[]);
+  assert.deepEqual(visibleApps(apps,'free',false,false,true),visibleApps(apps,'free',false,false));
+  assert.deepEqual(visibleApps(apps,'premium-pro',true,false,true),visibleApps(apps,'premium-pro',true,false));
+});

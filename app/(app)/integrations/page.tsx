@@ -17,6 +17,7 @@ import { WhatsAppTemplatesCard } from './whatsapp-templates-card';
 import { InstagramBusinessLoginCard } from './instagram-business-login-card';
 import { GoJusIntegrationCard } from './gojus-integration-card';
 import { tenantHasFeature } from '@/lib/billing/tenant-features';
+import { personalAccountConfig } from '@/lib/gojus/personal-account-rules';
 import { tenantPlanSlug } from '@/lib/session-access';
 import { isInboxOnlyPlan } from '@/lib/billing/inbox-plan-rules';
 
@@ -36,7 +37,8 @@ export default async function IntegrationsPage({searchParams}: {searchParams: Pr
   const access = inboxOnly ? {universal:false,api:false} : await getWorkspace360Access(session);
   const sandbox = !inboxOnly && session.role === 'developer' && sandboxAvailable(session.tenantId);
   const gojus = !inboxOnly && session.role === 'developer' && await tenantHasFeature(session.tenantId, 'gojus_robot');
-  const entries = visibleApps(catalog.apps,planSlug,access.universal,inboxOnly);
+  const gojusQa = gojus && planSlug === 'gojus-qa' && personalAccountConfig(process.env);
+  const entries = visibleApps(catalog.apps,planSlug,access.universal,inboxOnly,gojusQa);
   if (params.app === undefined) {
     const provider = typeof params.meta === 'string' ? 'meta' : typeof params.instagram === 'string' ? 'instagram' : null;
     if (provider) {
@@ -55,7 +57,7 @@ export default async function IntegrationsPage({searchParams}: {searchParams: Pr
   if (!selected) return <section className="p-6 max-w-7xl space-y-4">
     <h1 className="text-3xl font-bold">Integrações e API</h1>
     <p className="text-sm text-muted-foreground">Central de aplicativos, conexões e credenciais da empresa. Catálogo visual compartilhado pela plataforma; cada autorização é individual por empresa.</p>
-    <ConnectionCatalog apps={catalog.apps} catalogAvailable={catalog.available} planSlug={planSlug} universal={access.universal} sandbox={sandbox} api={access.api} inboxOnly={inboxOnly} gojus={gojus} status={status} />
+    <ConnectionCatalog apps={catalog.apps} catalogAvailable={catalog.available} planSlug={planSlug} universal={access.universal} sandbox={sandbox} api={access.api} inboxOnly={inboxOnly} gojus={gojus} gojusQa={gojusQa} status={status} />
   </section>;
   const configured = nativeApi || ['whatsapp','instagram','google-ads','meta-ads'].includes(selected) || (selected==='gojus' && gojus) || (selected==='asaas' && sandbox);
   return <div className="max-w-7xl space-y-4 pb-6">
