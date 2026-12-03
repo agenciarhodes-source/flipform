@@ -8,7 +8,7 @@ export type PresentedApp = CatalogApp & CatalogMetadata;
 const categories: Record<string,string> = {
   whatsapp:'Redes sociais e atendimento',instagram:'Redes sociais e atendimento',tiktok:'Redes sociais e atendimento',
   'google-ads':'Marketing e publicidade','google-search':'Marketing e publicidade','google-business':'Marketing e publicidade','meta-ads':'Marketing e publicidade','chatgpt-ads':'Marketing e publicidade',
-  gojus:'Sistemas empresariais',crm:'Sistemas empresariais',agenda:'Sistemas empresariais',erp:'Sistemas empresariais',asaas:'Sistemas empresariais',other:'Sistemas empresariais',
+  gojus:'Sistemas empresariais','cessao-credit':'Sistemas empresariais',crm:'Sistemas empresariais',agenda:'Sistemas empresariais',erp:'Sistemas empresariais',asaas:'Sistemas empresariais',other:'Sistemas empresariais',
 };
 export function defaultApps(): PresentedApp[] {
   return CONNECTION_CATALOG.map((a,i)=>({...a,category:categories[a.id] || 'Outros',sortOrder:i*10,planSlugs:[...PLAN_SLUGS],iconDigest:null,revision:0}));

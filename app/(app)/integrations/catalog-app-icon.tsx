@@ -1,7 +1,7 @@
 import { Instagram, MessageCircle, Music2, Search, Store, Bot, Users, CalendarDays, Landmark, Wallet, Boxes, Code2, Puzzle, Megaphone } from 'lucide-react';
 import { ICON_TONES } from '@/lib/integration-catalog/catalog';
 import { iconUrl, type PresentedApp } from '@/lib/integration-catalog/presentation';
-const generic = {whatsapp:MessageCircle,instagram:Instagram,tiktok:Music2,'google-search':Search,'google-business':Store,'chatgpt-ads':Bot,crm:Users,agenda:CalendarDays,erp:Boxes,asaas:Wallet,other:Landmark,'flipform-api':Code2,'google-ads':Megaphone};
+const generic = {whatsapp:MessageCircle,instagram:Instagram,tiktok:Music2,'google-search':Search,'google-business':Store,'chatgpt-ads':Bot,crm:Users,agenda:CalendarDays,erp:Boxes,asaas:Wallet,'cessao-credit':Wallet,other:Landmark,'flipform-api':Code2,'google-ads':Megaphone};
 export function CatalogAppIcon({app}:{app:PresentedApp}) {
   const custom=iconUrl(app);
   const Icon=generic[app.id as keyof typeof generic] || Puzzle;
