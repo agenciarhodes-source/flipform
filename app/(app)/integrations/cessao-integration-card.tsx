@@ -49,7 +49,7 @@ export function CessaoIntegrationCard({initial}:{initial:Status}){
     </form>}
     {status.saved&&<button className="rounded-md border px-4 py-2 disabled:opacity-50" type="button" disabled={!status.testAvailable||busy} onClick={()=>void testConnection()}>Testar conexão</button>}
     {message&&<p role="status" className="text-sm">{message}</p>}
-    <CessaoBindingCard key={String(status.saved)} enabled={status.bindingAvailable&&status.saved&&!status.conflict&&!busy} />
+    <CessaoBindingCard key={String(status.saved)} enabled={status.bindingAvailable&&!status.conflict&&!busy} />
     <p className="text-sm text-muted-foreground">Sincronização bloqueada até homologação.</p>
   </section>;
 }
