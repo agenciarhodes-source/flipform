@@ -286,6 +286,8 @@ model TenantUser {
 
   operationRestriction OperationMemberRestriction?
 
+  cessaoBindingDrafts CessaoBindingDraft[]
+
   @@unique([tenantId, id])
   @@unique([tenantId, userId])
   @@map("tenant_users")
@@ -965,6 +967,8 @@ model TenantWhatsAppConnection {
   updatedAt            DateTime  @updatedAt @map("updated_at")
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  cessaoBindingDrafts CessaoBindingDraft[]
 
   @@index([tenantId])
   @@index([tenantId, status])
@@ -2734,6 +2738,8 @@ model UniversalConnection {
   audits       UniversalConnectionAudit[]
   syncRuns     UniversalSyncRun[]
 
+  cessaoBindingDrafts CessaoBindingDraft[]
+
   @@unique([tenantId, id])
   @@index([tenantId, providerId])
   @@map("universal_connections")
@@ -2949,4 +2955,22 @@ model OperationMemberGrant {
   @@id([tenantId, membershipId, pipelineId])
   @@index([tenantId, pipelineId])
   @@map("operation_member_grants")
+}
+
+
+// Inert proposal only; no grants, pipeline or number assignment are created by saving it.
+model CessaoBindingDraft {
+  tenantId String @id @map("tenant_id")
+  connectionId String @map("connection_id")
+  membershipId String @map("membership_id")
+  whatsappConnectionId String @map("whatsapp_connection_id")
+  revision Int @default(1)
+  updatedBy String @map("updated_by")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  connection UniversalConnection @relation(fields: [tenantId, connectionId], references: [tenantId, id], onDelete: Restrict)
+  membership TenantUser @relation(fields: [tenantId, membershipId], references: [tenantId, id], onDelete: Restrict)
+  whatsapp TenantWhatsAppConnection @relation(fields: [tenantId, whatsappConnectionId], references: [tenantId, id], onDelete: Restrict)
+
+  @@map("cessao_binding_drafts")
 }

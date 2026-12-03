@@ -37,6 +37,20 @@ class Pr01OfflineSqlAuditTests(unittest.TestCase):
         self.assertEqual(report["tables_added"], 10)
         self.assertTrue(report["NOT_AUTHORIZED_FOR_EXECUTION"])
 
+    def test_cessao_draft_projection_is_exact_and_rejects_schema_drift(self):
+        schema = (ROOT / "prisma/schema.prisma").read_text(encoding="utf-8")
+        self.assertEqual(len(re.findall(r"(?m)^model\s+", schema)), 126)
+        self.assertNotIn("CessaoBindingDraft", historical_pr01_candidate(schema))
+        changed = schema.replace('@@map("cessao_binding_drafts")', '@@map("unexpected_drafts")', 1)
+        with self.assertRaisesRegex(ValueError, "Missing or altered operation model: CessaoBindingDraft"):
+            historical_pr01_candidate(changed)
+        missing_inverse = schema.replace("  cessaoBindingDrafts CessaoBindingDraft[]\n", "", 1)
+        with self.assertRaisesRegex(ValueError, "Missing or duplicate operation addition"):
+            historical_pr01_candidate(missing_inverse)
+        extra = schema + '\nmodel UnexpectedDraft {\n id String @id\n @@map("unexpected_draft")\n}\n'
+        with self.assertRaisesRegex(ValueError, "Expected 126 explicitly approved models"):
+            historical_pr01_candidate(extra)
+
     def test_rejects_change_to_existing_model(self):
         baseline = synthetic_baseline().replace(
             '@@map("tenants")', '@@map("different_tenants")')

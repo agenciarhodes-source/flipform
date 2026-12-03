@@ -1,0 +1,11 @@
+# CC-03D — proposta de vinculação operacional
+
+Base: PR #718 merge fc14932f63b803728d24f9d99d4c11fddd3b42ec, CI 47154356381 e Playwright 47154356066 aprovados.
+
+- Tela de rascunho no aplicativo Cessão de Crédito: pipeline novo fixo, oito etapas propostas, atendente ativa e WhatsApp conectado, somente para Desenvolvedor autorizado, entitlement, plano e staging designado. Flag adicional CESSAO_BINDING_DRAFT_ENABLED=1, OFF por padrão.
+- Consulta opções mínimas da empresa. Não retorna leads ou conversas. Conservadoramente não aceita atendente com leads/conversas atribuídos ou restrição existente, número principal/legado, número com conversas existentes ou reservado, nem pipeline homônimo já existente. Não transfere registros ou modifica vínculos. Se a atendente já tiver histórico, será necessária revisão específica; não apagar histórico para liberar opção.
+- Rascunho persistido em CessaoBindingDraft com FKs compostas por tenant, revisão e auditoria de salvamento. Credencial já cadastrada e não revogada exigida ao salvar. Remoção do rascunho não remove credencial. Nenhum pipeline, grant, número, lead ou operação é ativado. Rascunho NÃO é autorização de execução.
+- SQL fora de prisma/migrations, somente para ensaio e comparação offline. Depende dos índices compostos existentes no schema e das tabelas de operação do CC-02B1. Sem migração aplicada, a leitura retorna indisponível. Antes de aprovar DDL, revisar FKs RESTRICT e lifecycle de remoção de usuário/número/conexão, concorrência, revisão após remoção/recriação e revalidação integral da proposta no futuro momento de ativação. Não usar revision como token de autorização.
+- Etapas propostas têm desfecho explícito: rejeição lost, contrato assinado won, pagamento como etapa posterior (não contar segunda venda). Isto ainda não altera cálculo de receita nem comportamento legado do último estágio.
+- Testes offline incluídos em CI existente. Prisma validate, teste PostgreSQL e testes autenticados de rota do novo rascunho pendentes de confirmação.
+- Próximo: ensaio de migração em banco descartável e revisão das rotas de isolamento faltantes; homologação da integração real e criação do funil com aprovação explícita, antes de importar. Nenhuma flag, grant, credencial, API externa, migração, deploy manual ou dado real alterado neste PR.
