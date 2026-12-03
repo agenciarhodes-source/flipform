@@ -1,3 +1,4 @@
+import { operationQaApiPermitted } from './operation-access/qa-read-policy';
 // Server-only: wraps API handlers with permission checks. Importa lib/auth (jsonwebtoken).
 import 'server-only';
 import { resolveRouteContext } from '@/lib/http/route-context';
@@ -42,6 +43,9 @@ export function withPermission<T = any>(
     if (inboxPlanBlocksPermission(permission) && session.globalRole !== 'platform_admin' && session.tenantId
       && isInboxOnlyPlan(await tenantPlanSlug(session.tenantId))) {
       return NextResponse.json({ error: INBOX_PLAN_BLOCKED_MESSAGE, code: 'INBOX_PLAN_MODULE' }, { status: 403 });
+    }
+    if (!operationQaApiPermitted(process.env, req.nextUrl.hostname, req.method, req.nextUrl.pathname)) {
+      return NextResponse.json({ error: 'Rota indisponível na homologação de operações.' }, { status: 403 });
     }
     return handler(req, session, ctx);
   };
