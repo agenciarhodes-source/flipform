@@ -11,34 +11,10 @@ export async function readOperationResource(tx: Prisma.TransactionClient, identi
   const permission = query.resource === 'pipelines' ? 'PIPELINES_VIEW' :
     query.resource === 'leads' ? 'LEADS_VIEW' : 'INBOX_VIEW';
   if (!tenantId || !identity.userId || !can(identity.role, permission)) return null;
-  const [tenant, membership, config, legacy] = await Promise.all([
-    tx.tenant.findUnique({ where: { id: tenantId }, select: { slug: true, status: true } }),
-    tx.tenantUser.findUnique({
-      where: { tenantId_userId: { tenantId, userId: identity.userId } },
-      select: { id: true, role: true, status: true, operationRestriction: {
-        select: { grants: { where: { revokedAt: null }, select: { pipelineId: true } } },
-      } },
-    }),
-    tx.operationAccessConfig.findUnique({
-      where: { tenantId },
-      select: { enabled: true, _count: { select: { restrictions: true } }, operations: {
-        select: { pipelineId: true, whatsappConnectionId: true,
-          pipeline: { select: { isArchived: true } },
-          whatsapp: { select: { status: true, revokedAt: true } },
-        },
-      } },
-    }),
-    tx.tenantWhatsAppConnection.findFirst({
-      where: { tenantId, status: 'connected', revokedAt: null },
-      orderBy: [{ connectedAt: 'asc' }, { id: 'asc' }], select: { id: true },
-    }),
-  ]);
-  if (!tenant || !/^cc02-qa-[a-z0-9-]+$/.test(tenant.slug) || tenant.status !== 'active') return null;
-  const scope = scopeFromStored(identity, {
-    membership: membership ? { ...membership, restriction: membership.operationRestriction } : null,
-    config, legacyNumberId: legacy?.id ?? null,
-  });
-  if (scope.kind === 'deny' || scope.kind === 'legacy') return null;
+  const loaded = await loadQaOperationScope(tx, identity);
+  if (!loaded) return null;
+  const { scope, legacyNumberId } = loaded;
+  const legacy = legacyNumberId === null ? null : { id: legacyNumberId };
   const idFilter = query.id === undefined ? {} : { id: query.id };
   const take = query.id ? 1 : 101;
   if (query.resource === 'pipelines') {
@@ -88,4 +64,38 @@ export async function readOperationResource(tx: Prisma.TransactionClient, identi
     ] },
     select: { id: true, channel: true, whatsappConnectionId: true, leadId: true }, orderBy: { id: 'asc' }, take,
   });
+}
+
+/** Shared resolver for the synthetic read route and the existing route adapters. */
+export async function loadQaOperationScope(tx: Prisma.TransactionClient, identity: ScopeIdentity) {
+  const tenantId = identity.tenantId;
+  const [tenant, membership, config, legacy] = await Promise.all([
+    tx.tenant.findUnique({ where: { id: tenantId }, select: { slug: true, status: true } }),
+    tx.tenantUser.findUnique({
+      where: { tenantId_userId: { tenantId, userId: identity.userId } },
+      select: { id: true, role: true, status: true, operationRestriction: {
+        select: { grants: { where: { revokedAt: null }, select: { pipelineId: true } } },
+      } },
+    }),
+    tx.operationAccessConfig.findUnique({
+      where: { tenantId },
+      select: { enabled: true, _count: { select: { restrictions: true } }, operations: {
+        select: { pipelineId: true, whatsappConnectionId: true,
+          pipeline: { select: { isArchived: true } },
+          whatsapp: { select: { status: true, revokedAt: true } },
+        },
+      } },
+    }),
+    tx.tenantWhatsAppConnection.findFirst({
+      where: { tenantId, status: 'connected', revokedAt: null },
+      orderBy: [{ connectedAt: 'asc' }, { id: 'asc' }], select: { id: true },
+    }),
+  ]);
+  if (!tenant || !/^cc02-qa-[a-z0-9-]+$/.test(tenant.slug) || tenant.status !== 'active') return null;
+  const scope = scopeFromStored(identity, {
+    membership: membership ? { ...membership, restriction: membership.operationRestriction } : null,
+    config, legacyNumberId: legacy?.id ?? null,
+  });
+  if (scope.kind === 'deny' || scope.kind === 'legacy') return null;
+  return { scope, legacyNumberId: legacy?.id ?? null };
 }
