@@ -26,3 +26,11 @@ export function parseOperationReadQuery(params: URLSearchParams): ReadQuery | nu
   if (id !== null && !/^[a-zA-Z0-9_-]{1,200}$/.test(id)) return null;
   return { resource, ...(id === null ? {} : { id }) };
 }
+
+/** Test-mode fence for session-wrapped APIs only; not a production perimeter. */
+export function operationQaApiPermitted(env:Env,hostname:string,method:string,path:string):boolean {
+  if(env.CI!=='true'||env.CC02_OPERATION_QA_ENABLED!=='1'||env.VERCEL==='1'||env.VERCEL_ENV)return true;
+  if(!operationQaAllowed(env,hostname)||method!=='GET')return false;
+  return ['/api/pipelines','/api/leads','/api/inbox/conversations','/api/operation-access/qa/read'].includes(path) ||
+    /^\/api\/(?:pipelines|leads)\/[A-Za-z0-9_-]{1,200}$/.test(path);
+}
