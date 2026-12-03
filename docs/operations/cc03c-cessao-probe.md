@@ -1,0 +1,10 @@
+# CC-03C — teste de conexão restrito
+
+Base: PR #717 merge 19db8f40eb94521aa4a5d764793cef637b55b73f. Guia de integração de parceiros Finanças Junqueira, 27/11/2026, páginas 1, 2 e 5: GET /me, X-API-Key, JSON, X-Request-Id, 120/min e 5000/dia; nova aba requer autorização do fornecedor. O guia não especifica os nomes e tipos de todos os campos do retorno de /me.
+
+- Botão Testar conexão somente para credencial cadastrada e configuração de staging aprovada. Flag CESSAO_PROBE_STAGING_ENABLED=1 adicional, desligada por padrão. Preservar proteção de egress PR629.
+- Serviço revalida sessão de Desenvolvedor, entitlement específico, plano Universal e credencial vigente; API POST same-origin sem corpo, com RBAC existente. Corrige paridade de plano também na API de cadastro.
+- GET exclusivamente /api/cessao/v1/me no host fixo, DNS IPv4 público validado, IP pinado, TLS/SNI e identidade do host, timeout, sem seguir redirect. Descarta corpo imediatamente, sem logs de payload ou segredo. HTTP 200 com Content-Type JSON significa apenas resposta HTTP aceita, não confirma escopos, validade real, abas ou formato do JSON. 401/403/429 e indisponibilidade são distinguidos. Nenhum retry automático.
+- Admissão distribuída via tabela rate_limit_buckets existente, sem fallback em memória: 1 tentativa global por 120s e 5 por janela de 24h. Rechecagem da credencial antes do request e antes de gravar resultado, auditoria sanitizada. Corrida de revogação durante request ainda requer avaliação; não afirmar cancelamento de chamada em trânsito.
+- Testes offline da política e dos status no CI existente. Nenhuma chamada real realizada, nenhuma credencial, flag, grant, banco ou produção alterada. Sem novo workflow. CI, testes de concorrência/persistência, rota autenticada e homologação do transporte ainda pendentes.
+- Próximo: aprovar ambiente e credencial de homologação, validar contrato de /me e abas com retorno mínimo e sem dados pessoais, seleção de pipeline/atendente/WhatsApp, cobertura integral de permissões e migração isolada. Importação real permanece bloqueada; não habilitar integração por este PR.
