@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { tenantHasFeature } from '@/lib/billing/tenant-features';
 import { currentVaultKey, sealCredential } from '@/lib/universal-connectors/vault';
+import { probeAllowed } from './probe-policy';
 import { CESSAO_PROVIDER, CESSAO_FEATURE, connectionWhere, parseConfigMutation, stagingConfigAllowed } from './config-policy';
 
 type Actor = {tenantId:string;userId:string;role:string;globalRole?:string|null};
@@ -19,11 +20,11 @@ async function assertAccess(actor:Actor) {
 }
 export async function readCessaoConfig(actor:Actor) {
   await assertAccess(actor);
-  if(!available(actor)) return {available:false,saved:false,conflict:false,updatedAt:null};
+  if(!available(actor)) return {available:false,saved:false,conflict:false,updatedAt:null,testAvailable:false};
   const rows=await prisma.universalConnection.findMany({where:connectionWhere(actor.tenantId),
     select:{credential:{select:{updatedAt:true}}},take:2});
   const credential=rows.length===1?rows[0]?.credential:null;
-  return {available:true,saved:!!credential,conflict:rows.length>1,updatedAt:credential?.updatedAt.toISOString()??null};
+  return {available:true,saved:!!credential,conflict:rows.length>1,updatedAt:credential?.updatedAt.toISOString()??null,testAvailable:!!credential&&rows.length===1&&probeAllowed(process.env,actor.tenantId)};
 }
 export async function mutateCessaoConfig(actor:Actor,input:unknown) {
   await assertAccess(actor);
