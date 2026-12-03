@@ -3,7 +3,7 @@ ROOT=Path(__file__).resolve().parents[1]
 def read(p):return (ROOT/p).read_text(encoding="utf-8")
 def test_gojus_card_is_developer_only_and_tenant_gated():
     page=read("app/(app)/integrations/page.tsx")
-    assert "session.role === 'developer' && await tenantHasFeature(session.tenantId, 'gojus_robot')" in page
+    assert "session.role === 'developer' && await personalAccountsAuthorized(session)" in page
     assert "selected==='gojus' && gojus && <GoJusIntegrationCard />" in page
     assert "if (!can(session.role, 'INTEGRATIONS_VIEW'))" in page
 def test_gojus_card_only_sends_credentials_to_protected_internal_route():
@@ -19,7 +19,7 @@ def test_gojus_vault_and_worker_fail_closed():
     route=read("app/api/integrations/gojus/route.ts")
     vault=read("lib/gojus/login-vault.ts")
     worker=read("workers/gojus/login-worker.mjs")
-    assert "session.role!=='developer'" in route and "'gojus_robot'" in route
+    assert "session.role!=='developer'" in route and "personalAccountsAuthorized(session)" in route
     assert "sealCredential(JSON.stringify(login)" in vault and "binding(actor,row.id)" in vault
     assert "GOJUS_LOGIN_CONFIG_ENABLED!=='1'" in vault and "GOJUS_LOGIN_TEST_ENABLED!=='1'" in vault
     assert "enabled:false" in vault and "ciphertext:envelope.ciphertext" in vault
@@ -92,3 +92,18 @@ def test_personal_gojus_accounts_remain_developer_only_and_cannot_launch():
     assert "https://sistema.gojus.com.br/user/login" in rules
     assert "GOJUS_PERSONAL_ACCOUNTS_ENABLED==='1'" in rules
     assert "GOJUS_LOGIN_TEST_ENABLED==='0'" in rules
+
+def test_production_gojus_is_storage_only_and_requires_lifecycle_guard():
+    rules=read("lib/gojus/personal-account-rules.ts")
+    vault=read("lib/gojus/personal-account-vault.ts")
+    route=read("app/api/integrations/gojus/route.ts")
+    migration=read("prisma/migrations/20261203153000_gojus_personal_credential_lifecycle/migration.sql")
+    assert "GOJUS_PERSONAL_ACCOUNTS_PRODUCTION_TENANT_ID===tenantId" in rules
+    assert "GOJUS_PERSONAL_ACCOUNTS_PRODUCTION_ENABLED==='1'" in rules
+    assert "'gojus_personal_accounts' as const" in rules
+    assert "GOJUS_PRODUCTION_VAULT_KEY" in vault
+    assert "await lifecycleGuardInstalled(tx)" in vault
+    assert "testAvailable:false" in vault and "openCredential" not in vault and "fetch(" not in vault
+    assert "testGoJusLogin" not in route
+    assert "provider_id='gojus_browser'" in migration and "auth_method=account_scope" in migration
+    assert "AFTER UPDATE OF id, tenant_id, user_id, role, status OR DELETE" in migration
