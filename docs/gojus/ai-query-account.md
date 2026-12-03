@@ -1,0 +1,11 @@
+# GoJus — conta de consultas da IA
+
+## Decisão
+Um slot de credencial por empresa, compartilhado conceitualmente por Helena e Camila para consultas autorizadas do escritório. Não é usuário humano nem membro do rodízio; não altera lead, titularidade ou comissão. O slot tem escopo privado browser_login:ai_query:v1, distinto do legado browser_login e de browser_login:member:<hash>. Armazenamento AES-GCM com AAD por empresa, conexão e escopo. Gestão e revogação local pelo Desenvolvedor autorizado usando o cofre existente; nenhuma senha retornada no GET. Sem mudança de schema.
+
+## Limites e operação futura
+Este PR só implementa cadastro e remoção, não autentica no GoJus nem concede ferramentas às IAs. O rótulo consulta não restringe permissões concedidas pelo fornecedor: usar preferencialmente uma conta dedicada com acesso de leitura aos processos autorizados do escritório, nunca uma conta de superadmin se houver alternativa. Se o fornecedor só oferecer conta com escrita, manter execução bloqueada até implementar e homologar controles determinísticos de navegação e operações somente de leitura, segregação de sessão, autorização de cada consulta, minimização de dados e auditoria. Verificar permissão do titular e termos do fornecedor. Nenhuma credencial deve ser fornecida ao modelo, logs ou chat.
+
+Consulta: futuro executor identifica agente autorizado, empresa e processo/cliente permitido; usa exclusivamente escopo ai_query e não aceita operação de escrita nem navegação arbitrária. Lançamento: botão humano ou tarefa explicitamente autorizada, valida tenant, vínculo lead/conversa, responsável ativo, documentos revisados e idempotência; usa somente a credencial pessoal do responsável atual, sem fallback para a conta de consultas. Exemplo: lead da Nara fechado por Camila -> Nara é responsável, Flip AI é executor, Nara é a conta de lançamento. Registrar solicitante, executor, responsável e resultado sem segredos. Revalidar atribuição antes de executar; se mudou ou falta credencial, interromper e solicitar intervenção humana.
+
+A execução real e sua parada de emergência continuam pendentes. Revogação do slot global é manual e independente da revogação de membros. Revogar também quando a conta externa ou autorização da IA mudar. Não ativar o robô neste PR.
