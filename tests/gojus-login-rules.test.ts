@@ -9,7 +9,7 @@ test('only exact authorized https URL and exact password accepted',()=>{
   assert.equal(validatedLogin({url,email:'robot@example.com',password:'\u0000'},url),null);
 });
 
-import {GOJUS_LOGIN_URL,personalAccountConfig,personalProductionConfig,personalAccountEntitlement,eligibleGoJusMember,personalAccountScope,personalVaultBinding,accountMutation,assignedGoJusMember} from '../lib/gojus/personal-account-rules';
+import {GOJUS_LOGIN_URL,personalAccountConfig,personalProductionConfig,personalAccountEntitlement,eligibleGoJusMember,personalAccountScope,personalVaultBinding,accountMutation,assignedGoJusMember,queryAccountScope,queryVaultBinding,queryAccountMutation} from '../lib/gojus/personal-account-rules';
 const member={id:'membership-a',tenantId:'tenant-a',userId:'user-a',role:'agent',status:'active'};
 const second={...member,id:'membership-b',userId:'user-b'};
 test('personal credentials are scoped to the exact active attendant membership',()=>{
@@ -62,4 +62,19 @@ test('production is OFF by default and only one explicitly configured tenant can
   for(const patch of [{VERCEL_ENV:'preview'},{VERCEL_URL:'flipform-staging-test-agenciarhodes-2076s-projects.vercel.app'},{GOJUS_PERSONAL_ACCOUNTS_PRODUCTION_TENANT_ID:'*'},{GOJUS_PERSONAL_ACCOUNTS_PRODUCTION_ENABLED:'0'},{GOJUS_PERSONAL_ACCOUNTS_ENABLED:'1'},{GOJUS_LOGIN_CONFIG_ENABLED:'1'},{GOJUS_LOGIN_TEST_ENABLED:'1'},{FLIP_BROWSER_QA_ENABLED:'1'},{GOJUS_PILOT_FIXTURE_ENABLED:'1'}]){
     assert.equal(personalAccountEntitlement({...env,...patch},tenant),null);
   }
+});
+
+test('shared AI consultation credential is tenant-bound and cannot be selected as a salesperson',()=>{
+  const scope=queryAccountScope('tenant-a');
+  assert.equal(scope.enabled,false);
+  assert.notEqual(scope.authMethod,personalAccountScope('tenant-a',member).authMethod);
+  assert.notEqual(scope.authMethod,'browser_login');
+  assert.notDeepEqual(queryVaultBinding('tenant-a','same'),personalVaultBinding('tenant-a',member,'same'));
+  assert.notDeepEqual(queryVaultBinding('tenant-a','same'),queryVaultBinding('tenant-b','same'));
+  assert.throws(()=>queryAccountScope(''));
+  const input={action:'save',scope:'ai_query',url:GOJUS_LOGIN_URL,email:'qa@example.invalid',password:'synthetic'};
+  assert.equal(queryAccountMutation(input)?.action,'save');
+  assert.equal(accountMutation(input),null);
+  for(const patch of [{action:'launch'},{action:'test'},{memberId:member.id},{tenantId:'tenant-b'},{scope:'global'},{url:'https://other.example.invalid/login'}])assert.equal(queryAccountMutation({...input,...patch}),null);
+  assert.deepEqual(queryAccountMutation({action:'remove',scope:'ai_query'}),{action:'remove'});
 });
