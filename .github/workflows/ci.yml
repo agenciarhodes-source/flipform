@@ -288,6 +288,16 @@ jobs:
           psql_local=(psql -X -h 127.0.0.1 -p 5432 -U postgres -d flipform_360_sql -v ON_ERROR_STOP=1)
           "${psql_local[@]}" --single-transaction -f tests/sql/flipform-360-predecessor.sql -f prisma/migrations/20261124210000_universal_connect_foundation/migration.sql -f prisma/migrations/20261126001000_universal_sync_fixture/migration.sql -f prisma/migrations/20261126040000_flip_ads_campaign_drafts/migration.sql -f tests/sql/flipform-360-constraints.sql
 
+      - name: Cessao operation and binding additive SQL rehearsal (disposable PostgreSQL)
+        run: |
+          set -euo pipefail
+          node scripts/assert-ci-local-db.mjs flipform_ci --require-direct
+          sudo -u postgres createdb flipform_cessao_sql
+          export PGPASSWORD=postgres
+          psql_local=(psql -X -h 127.0.0.1 -p 5432 -U postgres -d flipform_cessao_sql -v ON_ERROR_STOP=1)
+          "${psql_local[@]}" -f tests/sql/cessao-predecessor.sql -f docs/operations/cc02b-operation-schema-DRAFT.sql -f docs/operations/cc03d-binding-schema-DRAFT.sql -f tests/sql/cessao-constraints.sql | tee "$RUNNER_TEMP/flipform-cessao-sql.log"
+          grep -q 'CESSAO_DDL_REHEARSAL_OK' "$RUNNER_TEMP/flipform-cessao-sql.log"
+
       - name: Global catalog additive SQL rehearsal (disposable PostgreSQL)
         run: |
           set -euo pipefail
