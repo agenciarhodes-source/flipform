@@ -133,3 +133,17 @@ def test_query_vault_verification_never_launches_external_login():
     assert "):boolean" in helper and "fetch(" not in helper
     assert "verifySavedQueryEnvelope" in vault and "integrity_verified" in vault
     assert "fetch(" not in route and "Sandbox" not in route
+
+def test_transport_fixture_is_not_a_real_credential_or_browser_path():
+    issuer=read("app/api/integrations/gojus/transport-fixture/route.ts")
+    consume=read("app/api/integrations/gojus/transport-fixture/consume/route.ts")
+    worker=read("workers/browser/api/credential-transport-fixture.mjs")
+    policy=read("workers/browser/transport-fixture-policy.mjs")
+    admission=read("lib/gojus/transport-fixture-admission.ts")
+    assert "await emptyPilotPost(req)" in issuer and "qa.id!==session.tenantId" in issuer
+    assert "GOJUS_TRANSPORT_FIXTURE_ENABLED!=='1'" in policy and "GOJUS_LOGIN_TEST_ENABLED!=='0'" in policy
+    assert "transportBearer" in consume and "validConsumeClaim" in consume
+    assert "count=0" in admission and "reset_at>clock_timestamp()" in admission
+    assert worker.index("response.status!==204") < worker.index("if(!verifyTransportFixture")
+    for source in (issuer,consume,worker,policy,admission):
+        assert "openCredential" not in source and "Sandbox.create" not in source and "sistema.gojus.com.br" not in source
