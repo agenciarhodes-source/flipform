@@ -2,6 +2,7 @@ import 'server-only';
 import {Prisma} from '@prisma/client';
 import {prisma} from '@/lib/prisma';
 import {tenantHasFeature} from '@/lib/billing/tenant-features';
+import {verifySavedQueryEnvelope} from './query-credential-integrity';
 import {currentVaultKey,sealCredential} from '@/lib/universal-connectors/vault';
 import {GOJUS_LOGIN_URL,personalAccountConfig,personalProductionConfig,personalAccountEntitlement,personalAccountScope,personalVaultBinding,accountMutation,queryAccountScope,queryVaultBinding,queryAccountMutation,type AccountMembership} from './personal-account-rules';
 type Actor={tenantId:string;userId:string;role:string};
@@ -100,4 +101,26 @@ export async function mutatePersonalAccount(actor:Actor,input:unknown){
     await tx.universalConnectionAudit.create({data:{tenantId:actor.tenantId,connectionId:row.id,actorUserId:actor.userId,action:auditPrefix+'saved'}});
   },serializable);
   return personalAccountsView(actor);
+}
+
+// Read and validate only the currently authorized query slot, with no external I/O.
+export async function verifyQueryCredential(actor:Actor):Promise<boolean>{
+  await assertAccess(actor);
+  if(!await available(actor))return false;
+  return prisma.$transaction(async tx=>{
+    const locked=await tx.$queryRaw<Array<{id:string}>>`SELECT id FROM tenants WHERE id=${actor.tenantId} AND status='active' FOR UPDATE`;
+    if(locked.length!==1)return false;
+    const feature=personalAccountEntitlement(process.env,actor.tenantId);
+    if(!feature)return false;
+    const now=new Date();
+    const grant=await tx.tenantEntitlementGrant.findFirst({where:{tenantId:actor.tenantId,feature,enabled:true,revokedAt:null,startsAt:{lte:now},expiresAt:{gt:now},approvedBy:{not:''},reason:{not:''}},select:{approvedBy:true,reason:true}});
+    if(!grant?.approvedBy.trim()||!grant.reason.trim())return false;
+    if(personalProductionConfig(process.env,actor.tenantId)&&!await lifecycleGuardInstalled(tx))return false;
+    const rows=await tx.universalConnection.findMany({where:queryAccountScope(actor.tenantId),select:{id:true,credential:{select:{keyId:true,ciphertext:true}}},take:2});
+    if(rows.length!==1||!rows[0]?.credential)return false;
+    const row=rows[0];
+    const ok=verifySavedQueryEnvelope(actor.tenantId,row.id,row.credential!,accountVaultKey(actor));
+    await tx.universalConnectionAudit.create({data:{tenantId:actor.tenantId,connectionId:row.id,actorUserId:actor.userId,action:ok?'gojus.ai_query_credential.integrity_verified':'gojus.ai_query_credential.integrity_failed'}});
+    return ok;
+  },serializable);
 }
