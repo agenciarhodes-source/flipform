@@ -72,3 +72,25 @@ test('stop pass rejects unrelated VM names and reports SDK failures',async()=>{
  await assert.rejects(()=>stopPilotPass(async()=>[{name:'unrelated',status:'running'}],async()=>assert.fail()),/Unexpected name/);
  assert.deepEqual(await stopPilotPass(async()=>[{name:active,status:'running'}],async()=>{throw Error('SDK unavailable');}),{stopped:0,failed:1});
 });
+
+import {emptyPilotPost} from '../workers/browser/pilot-request.mjs';
+
+test('an empty POST can have a null body or an empty stream',async()=>{
+  const url='https://fixture.invalid/api';
+  assert.equal(await emptyPilotPost(new Request(url,{method:'POST'})),true);
+  assert.equal(await emptyPilotPost(new Request(url,{method:'POST',body:new ReadableStream({start(c){c.close();}}),duplex:'half',headers:{'content-length':'0'}})),true);
+  assert.equal(await emptyPilotPost(new Request(url,{method:'POST',body:''})),true);
+});
+test('reject payloads, conflicting lengths, transfer encodings and consumed bodies',async()=>{
+  const url='https://fixture.invalid/api';
+  assert.equal(await emptyPilotPost(new Request(url)),false);
+  for(const init of [{body:'{}'},{body:'x',headers:{'content-length':'0'}},{headers:{'content-length':'1'}},{headers:{'content-length':'00'}},{headers:{'transfer-encoding':'chunked'}}]){
+    assert.equal(await emptyPilotPost(new Request(url,{method:'POST',...init})),false);
+  }
+  const consumed=new Request(url,{method:'POST',body:''});await consumed.text();
+  assert.equal(await emptyPilotPost(consumed),false);
+});
+test('stalled request stream fails closed within the deadline',async()=>{
+  const request=new Request('https://fixture.invalid/api',{method:'POST',body:new ReadableStream({}),duplex:'half'});
+  assert.equal(await emptyPilotPost(request,20),false);
+});

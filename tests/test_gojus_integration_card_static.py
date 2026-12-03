@@ -45,7 +45,11 @@ def test_gojus_pilot_dispatch_requires_access_and_admission():
     route=read('app/api/integrations/gojus/pilot/route.ts')
     assert "withPermission('INTEGRATIONS_EDIT'" in route
     assert "session.role!=='developer'" in route and "'gojus_robot'" in route
-    assert 'req.body!==null' in route and 'req.nextUrl.origin' in route
+    assert 'await emptyPilotPost(req)' in route and 'req.nextUrl.origin' in route
+    guard=read('workers/browser/pilot-request.mjs')
+    assert "req.headers.has('transfer-encoding')" in guard and "req.headers.get('content-length')!=='0'" in guard
+    assert 'chunk.value.byteLength!==0' in guard and 'Promise.race' in guard
+    assert route.index('await emptyPilotPost(req)') < route.index('await admitGoJusLogin(session.tenantId)')
     assert "req.headers.get('x-vercel-oidc-token')" in route
     assert route.index('await admitGoJusLogin(session.tenantId)') < route.index('issuePilotClaim(config.key)') < route.index('await fetch(workerUrl')
     assert 'await gojusAdmissionOpen()' in route
@@ -62,6 +66,8 @@ def test_gojus_pilot_stop_is_platform_only_and_never_resumes():
     dispatch=read('app/api/integrations/gojus/pilot/route.ts')
     assert 'withPlatformAdmin' in route and "session.role!=='platform_admin'" in route and "session.globalRole!=='platform_admin'" in route
     assert 'session.tenantId' in route and 'now-mfa>900' in route and 'actor.mfaEnabledAt' in route
+    assert 'req.nextUrl.origin' in route and 'await emptyPilotPost(req)' in route
+    assert route.index('await emptyPilotPost(req)') < route.index('await closeGoJusAdmission(')
     assert "session.role!=='developer'" not in route
     assert "closeGoJusAdmission({userId:session.userId})" in route
     assert "where:{slug:'gojus-qa'}" in route and route.index('await closeGoJusAdmission(') < route.index('await prisma.tenant.findUnique(')

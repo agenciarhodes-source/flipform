@@ -1,4 +1,5 @@
 import {NextResponse} from 'next/server';
+import {emptyPilotPost} from '@/workers/browser/pilot-request.mjs';
 import {withPermission} from '@/lib/rbac-server';
 import {tenantHasFeature} from '@/lib/billing/tenant-features';
 import {admitGoJusLogin,gojusAdmissionOpen} from '@/lib/gojus/login-admission';
@@ -18,9 +19,8 @@ const workerUrl='https://flip-browser-staging.vercel.app/api/login-pilot';
 export const POST=withPermission('INTEGRATIONS_EDIT',async(req,session)=>{
   const config=pilotIssuerConfig(process.env,req.nextUrl.hostname);
   if(!config||req.nextUrl.protocol!=='https:'||req.nextUrl.search||
-     req.headers.get('origin')!==req.nextUrl.origin||req.body!==null||
-     req.headers.has('transfer-encoding')||
-     (req.headers.has('content-length')&&req.headers.get('content-length')!=='0'))return denied();
+     req.headers.get('origin')!==req.nextUrl.origin)return denied();
+  if(!await emptyPilotPost(req))return denied();
   if(session.role!=='developer'||!session.userId)return denied();
   const transport=trustedPdfHeaders({workerToken:config.token,oidcToken:req.headers.get('x-vercel-oidc-token'),vercelRuntime:process.env.VERCEL==='1'});
   if(!transport)return json({ok:false,step:'config'},503);
