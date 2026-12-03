@@ -9,7 +9,7 @@ def test_gojus_card_is_developer_only_and_tenant_gated():
 def test_gojus_card_only_sends_credentials_to_protected_internal_route():
     card=read("app/(app)/integrations/gojus-integration-card.tsx")
     assert 'Configuração GoJus' in card and 'DialogTrigger' not in card
-    assert "<fieldset disabled={!status?.available||busy}" in card
+    assert "<fieldset disabled={!status?.available||busy||account.status==='conflict'}" in card
     assert "fetch('/api/integrations/gojus'" in card
     assert "localStorage" not in card and "sessionStorage" not in card
     assert "password.current.value=''" in card
@@ -77,3 +77,18 @@ def test_gojus_pilot_stop_is_platform_only_and_never_resumes():
     assert 'Sandbox.create' not in worker and 'getOrCreate' not in worker
     assert 'sleep(22000)' in worker and 'flip-browser-pilot-' in worker
     assert dispatch.index('issuePilotClaim(config.key)') < dispatch.index('await gojusAdmissionOpen()') < dispatch.index('await fetch(workerUrl')
+
+def test_personal_gojus_accounts_remain_developer_only_and_cannot_launch():
+    route=read("app/api/integrations/gojus/route.ts")
+    vault=read("lib/gojus/personal-account-vault.ts")
+    rules=read("lib/gojus/personal-account-rules.ts")
+    assert "withPermission('INTEGRATIONS_EDIT'" in route and "session.role!=='developer'" in route
+    assert "mutatePersonalAccount(session,body)" in route
+    assert "testGoJusLogin" not in route and "['save','remove']" in route
+    assert "FOR UPDATE" in vault and "tenant_id=" in vault
+    assert "tenantId:actor.tenantId,role:'agent',status:'active'" in vault
+    assert "personalVaultBinding(actor.tenantId,member,row.id)" in vault
+    assert "testAvailable:false" in vault and "openCredential" not in vault
+    assert "https://sistema.gojus.com.br/user/login" in rules
+    assert "GOJUS_PERSONAL_ACCOUNTS_ENABLED==='1'" in rules
+    assert "GOJUS_LOGIN_TEST_ENABLED==='0'" in rules
