@@ -325,6 +325,7 @@ jobs:
         run: |
           node scripts/assert-ci-local-db.mjs flipform_ci
           npx tsx --test tests/pr02-pipelines-read.integration.test.ts
+          npx tsx --test tests/operation-access-qa-read.integration.test.ts
 
       - name: PR02 tenant-isolated forms catalog read (disposable PostgreSQL)
         env:
