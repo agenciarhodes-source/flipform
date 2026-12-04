@@ -3,22 +3,36 @@ type Env = Readonly<Record<string,string|undefined>>;
 
 export const STAGING_OPERATION_READ = '/api/operation-access/staging/read';
 
-/** Explicitly scoped to the existing authorized staging project and one tenant.
- * No production mode. No DB lookup for tenants outside the selected perimeter.
- * This is a transitional quarantine, not comprehensive operational isolation.
+/** Explicit quarantine of the ENTIRE isolated staging deployment, never production.
+ * Independent of session/tenant input so public, cron and callback routes are fenced.
+ * A malformed or missing tenant binding must not open the HTTP perimeter.
  */
+export function stagingHttpQuarantineEnabled(env:Env):boolean{
+  return env.CESSAO_STAGING_HTTP_QUARANTINE==='1'&&env.VERCEL==='1'&&env.VERCEL_ENV==='production'&&
+    /^flipform-staging-[a-z0-9]+-agenciarhodes-2076s-projects\.vercel\.app$/.test(env.VERCEL_URL||'');
+}
+
+/** Explicitly scoped to the existing authorized staging project and one tenant. */
 export function stagingOperationPerimeterEnabled(env:Env,tenantId:string):boolean{
   return env.CESSAO_OPERATION_PERIMETER_ENABLED==='1'&&stagingConfigAllowed(env,tenantId);
 }
 
 export function stagingOperationReadAllowed(env:Env,tenantId:string):boolean{
-  return stagingOperationPerimeterEnabled(env,tenantId)&&env.CESSAO_OPERATION_READ_ENABLED==='1';
+  return stagingHttpQuarantineEnabled(env)&&stagingOperationPerimeterEnabled(env,tenantId)&&
+    env.CESSAO_OPERATION_READ_ENABLED==='1';
 }
 
-/** All unreviewed session-wrapped routes denied for the selected staging tenant.
- * No exception for owners or developers. Separate read flag is required.
+/** Entry point for the edge middleware, before auth, host rewrites or route dispatch. */
+export function stagingHttpRequestPermitted(env:Env,method:string,path:string):boolean{
+  if(!stagingHttpQuarantineEnabled(env))return true;
+  return stagingOperationReadAllowed(env,env.CESSAO_CONFIG_STAGING_TENANT_ID||'')&&
+    method==='GET'&&path===STAGING_OPERATION_READ;
+}
+
+/** Defense in depth for authenticated wrappers; no exception for other tenants or admins
+ * in a deployment explicitly placed in quarantine.
  */
 export function stagingOperationApiPermitted(env:Env,tenantId:string,method:string,path:string):boolean{
-  if(!stagingOperationPerimeterEnabled(env,tenantId))return true;
+  if(!stagingHttpQuarantineEnabled(env)&&!stagingOperationPerimeterEnabled(env,tenantId))return true;
   return stagingOperationReadAllowed(env,tenantId)&&method==='GET'&&path===STAGING_OPERATION_READ;
 }
