@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { HTTP_QA, httpQa } from './cessao-http-qa-helper';
 import { PrismaClient } from '@prisma/client';
 import { isDisposableOperationDb } from '../lib/operation-access/qa-read-policy';
 import { CESSAO_PROVIDER, CESSAO_AUTH } from '../lib/cessao-credit/config-policy';
@@ -143,6 +144,48 @@ test('case materialization creates one independent lead and preserves local work
     assert.equal(link.lead.saleValueCents,null);
     assert.equal(link.lead.phone,null);
     const identity={tenantId:t.id,userId:u.id,role:'agent'};
+    const sessionFor=(user:{id:string;email:string;name:string;sessionVersion:number},role:string)=>({
+      tenantId:t.id,tenantSlug:t.slug,userId:user.id,email:user.email,name:user.name,role,sv:user.sessionVersion,
+    });
+    const creditSession=sessionFor(u,'agent'), ownerSession=sessionFor(owner,'owner'), salesSession=sessionFor(other,'agent');
+    const qa='/api/operation-access/qa';
+    const negotiationPath=qa+'/negotiation?leadId='+encodeURIComponent(link.leadId);
+    if(HTTP_QA){
+      const plan=await db.plan.upsert({where:{slug:'pro'},update:{},create:{slug:'pro',name:'Synthetic Pro',price:0}});
+      await db.tenant.update({where:{id:t.id},data:{planId:plan.id}});
+      const contact=await db.externalContactIdentity.create({data:{tenantId:t.id,channel:'whatsapp',externalUserId:'qa-'+suffix}});
+      const chat=await db.conversation.create({data:{tenantId:t.id,channel:'whatsapp',externalContactIdentityId:contact.id,whatsappConnectionId:wa.id,leadId:link.leadId,assignedTo:u.id}});
+      await httpQa(null,negotiationPath,401);
+      const ownerPipelines=await httpQa(ownerSession,qa+'/read?resource=pipelines',200);
+      assert.deepEqual(ownerPipelines.items.map((p:{id:string})=>p.id).sort(),[sales.id,pipeline.id].sort());
+      const agentPipelines=await httpQa(creditSession,qa+'/read?resource=pipelines',200);
+      assert.deepEqual(agentPipelines.items.map((p:{id:string})=>p.id),[pipeline.id]);
+      const salesPipelines=await httpQa(salesSession,qa+'/read?resource=pipelines',200);
+      assert.deepEqual(salesPipelines.items.map((p:{id:string})=>p.id),[sales.id]);
+      await httpQa(creditSession,qa+'/read?resource=leads&id='+commercial.id,404);
+      await httpQa(salesSession,qa+'/read?resource=leads&id='+link.leadId,404);
+      await httpQa(creditSession,qa+'/read?resource=conversations&id='+chat.id,200);
+      await httpQa(salesSession,qa+'/read?resource=conversations&id='+chat.id,404);
+      const metrics=await httpQa(creditSession,qa+'/metrics',200);
+      assert.equal(metrics.totalLeads,1);
+      assert.deepEqual(metrics.pipelines.map((p:{pipelineId:string})=>p.pipelineId),[pipeline.id]);
+      const ownerMetrics=await httpQa(ownerSession,qa+'/metrics',200);
+      assert.equal(ownerMetrics.totalLeads,2);
+      const financial=await httpQa(creditSession,negotiationPath,200);
+      assert.equal(financial.financial.baseCents,345000);
+      assert.deepEqual(await httpQa(ownerSession,negotiationPath,200),financial);
+      await httpQa(salesSession,negotiationPath,404);
+      await httpQa({...creditSession,role:'owner'},qa+'/read?resource=leads&id='+commercial.id,404);
+      await httpQa(creditSession,negotiationPath+'&tenantId=other',400);
+      for(const path of ['/dashboard','/api/leads','/api/inbox/conversations','/api/webhooks/whatsapp','/api/integrations/cessao-credit/config']){
+        await httpQa(creditSession,path,403);
+      }
+      await httpQa(creditSession,negotiationPath,403,'POST');
+      await db.conversation.delete({where:{id:chat.id}});
+      await db.externalContactIdentity.delete({where:{id:contact.id}});
+      console.log('CESSAO_AUTHENTICATED_HTTP_OK');
+    }
+
     const read=(actor:typeof identity,id:string)=>db.$transaction(tx=>readNegotiationSheet(tx,actor,id));
     const sheet=await read(identity,link.leadId);
     assert.equal(sheet?.financial.baseCents,345000);
@@ -178,9 +221,17 @@ test('case materialization creates one independent lead and preserves local work
     await db.operationMemberGrant.update({where:{tenantId_membershipId_pipelineId:{tenantId:t.id,membershipId:member.id,pipelineId:pipeline.id}},data:{revokedAt:new Date()}});
     await assert.rejects(materializeSyntheticCases(db,key),/CESSAO_AGENT_UNAVAILABLE/);
     assert.equal(await read(identity,link.leadId),null);
+    if(HTTP_QA){
+      await httpQa(creditSession,negotiationPath,404);
+      await httpQa(creditSession,qa+'/metrics',404);
+      await httpQa(creditSession,qa+'/read?resource=pipelines',404);
+      console.log('CESSAO_HTTP_REVOCATION_OK');
+    }
   }finally{
     if(tenantId){
       const where={tenantId};
+      await db.conversation.deleteMany({where});
+      await db.externalContactIdentity.deleteMany({where});
       await db.cessaoCaseLead.deleteMany({where});
       await db.cessaoCaseSnapshot.deleteMany({where});
       await db.cessaoSheetSync.deleteMany({where});

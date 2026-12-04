@@ -455,6 +455,37 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Cessao authenticated HTTP isolation (disposable PostgreSQL)
+        env:
+          CI: "true"
+          CC02_OPERATION_QA_ENABLED: "1"
+          CESSAO_HTTP_QA_TEST: "1"
+          PR629_BLOCK_EXTERNAL_EGRESS: "true"
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/assert-ci-local-db.mjs flipform_ci --require-direct
+          node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3017 > "$RUNNER_TEMP/cessao-http-server.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true' EXIT
+          ready=0
+          for attempt in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 'http://127.0.0.1:3017/api/operation-access/qa/read?resource=pipelines' || true)
+            if [ "$code" = 401 ]; then ready=1; break; fi
+            kill -0 "$server_pid" || break
+            sleep 1
+          done
+          test "$ready" = 1
+          NODE_OPTIONS=--conditions=react-server npx tsx --test tests/cessao-credit-sheet-sync.integration.test.ts | tee "$RUNNER_TEMP/cessao-http.tap"
+          grep -q CESSAO_AUTHENTICATED_HTTP_OK "$RUNNER_TEMP/cessao-http.tap"
+          grep -q CESSAO_HTTP_REVOCATION_OK "$RUNNER_TEMP/cessao-http.tap"
+          grep -Eq '^# skipped 0
+          sleep 10
+
+      - name: Run smoke test
+        run: npm run smoke:test
+ "$RUNNER_TEMP/cessao-http.tap"
+
       - name: Start server
         run: |
           npm run start &
