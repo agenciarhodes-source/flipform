@@ -240,3 +240,48 @@ test('signed query consumption rejects unsigned, forged, cross-run and expired r
   assert.equal(handled,1);
   assert.equal(await openRegisteredQueryOnce({...options,registered:x.registered,packet:x.packet,requestConsume:async()=>receipt}),false);
 });
+
+
+import {sign as signOidc} from 'node:crypto';
+import {verifyQueryPeerOidc,queryOidcHeaders,QUERY_OIDC_JWKS_URL} from '../workers/browser/query-peer-oidc.mjs';
+test('query OIDC verifies RSA signature and exact team, production project and deployment',async()=>{
+  const now=1700000000000,sec=now/1000,clock=()=>now;
+  const team='agenciarhodes-2076s-projects';
+  const rsa=envelopeKeyPair('rsa',{modulusLength:2048}),foreign=envelopeKeyPair('rsa',{modulusLength:2048});
+  const jwk={...rsa.publicKey.export({format:'jwk'}),kid:'fixture-key',alg:'RS256',use:'sig'};
+  const env={VERCEL:'1',VERCEL_ENV:'production',VERCEL_URL:'flipform-fixture-agenciarhodes-2076s-projects.vercel.app',GOJUS_QUERY_OIDC_ENABLED:'1',GOJUS_TRANSPORT_FIXTURE_ENABLED:'0',GOJUS_PILOT_FIXTURE_ENABLED:'0',FLIP_BROWSER_QA_ENABLED:'0',GOJUS_LOGIN_TEST_ENABLED:'0',GOJUS_LOGIN_CONFIG_ENABLED:'0',GOJUS_QUERY_OIDC_TEAM_ID:'team_fixture123',GOJUS_QUERY_OIDC_WORKER_PROJECT_ID:'prj_worker1234',GOJUS_QUERY_OIDC_WORKER_DEPLOYMENT_ID:'dpl_worker1234',GOJUS_QUERY_OIDC_ISSUER_PROJECT_ID:'prj_issuer1234',GOJUS_QUERY_OIDC_ISSUER_DEPLOYMENT_ID:'dpl_issuer1234'};
+  const claims={iss:'https://oidc.vercel.com/'+team,aud:'https://vercel.com/'+team,sub:'owner:'+team+':project:flip-browser:environment:production',owner:team,owner_id:env.GOJUS_QUERY_OIDC_TEAM_ID,project:'flip-browser',project_id:env.GOJUS_QUERY_OIDC_WORKER_PROJECT_ID,deployment_id:env.GOJUS_QUERY_OIDC_WORKER_DEPLOYMENT_ID,environment:'production',iat:sec-30,nbf:sec-30,exp:sec+1800};
+  const encode=x=>Buffer.from(JSON.stringify(x)).toString('base64url');
+  function token(patch={},header={},key=rsa.privateKey){
+    const bytes=encode({alg:'RS256',typ:'JWT',kid:jwk.kid,...header})+'.'+encode({...claims,...patch});
+    return bytes+'.'+signOidc('RSA-SHA256',Buffer.from(bytes),key).toString('base64url');
+  }
+  let calls=0;
+  function response(keys=[jwk],url=QUERY_OIDC_JWKS_URL){
+    const r=new Response(JSON.stringify({keys}),{headers:{'content-type':'application/json'}});
+    Object.defineProperty(r,'url',{value:url});
+    return r;
+  }
+  const request=async(url,opts)=>{calls++;assert.equal(url,QUERY_OIDC_JWKS_URL);assert.equal(opts.redirect,'error');assert.equal(opts.method,'GET');return response();};
+  const args={env,peer:'worker',token:token(),request,clock};
+  assert.equal(await verifyQueryPeerOidc(args),true);
+  assert.equal(calls,1);
+  for(const patch of [{iss:'https://oidc.vercel.com'},{aud:'https://other.invalid'},{owner_id:'team_other123'},{project:'flip-browser-staging'},{project_id:'prj_other1234'},{deployment_id:'dpl_other1234'},{sub:'other'},{environment:'preview'},{exp:sec},{nbf:sec+1},{iat:sec+1},{exp:sec+8000}]){
+    assert.equal(await verifyQueryPeerOidc({...args,token:token(patch)}),false);
+  }
+  assert.equal(calls,1);
+  assert.equal(await verifyQueryPeerOidc({...args,token:token({},{alg:'none'})}),false);
+  assert.equal(await verifyQueryPeerOidc({...args,token:token({},{jku:'https://other.invalid'})}),false);
+  assert.equal(await verifyQueryPeerOidc({...args,token:token({},{},foreign.privateKey)}),false);
+  assert.equal(await verifyQueryPeerOidc({...args,request:async()=>response([jwk,jwk])}),false);
+  assert.equal(await verifyQueryPeerOidc({...args,request:async()=>response([jwk],'https://other.invalid')}),false);
+  assert.equal(await verifyQueryPeerOidc({...args,request:async()=>{throw Error('JWKS unavailable')}}),false);
+  for(const patch of [{GOJUS_QUERY_OIDC_ENABLED:'0'},{VERCEL_ENV:'preview'},{VERCEL_URL:'flipform-staging-fixture-agenciarhodes-2076s-projects.vercel.app'},{GOJUS_TRANSPORT_FIXTURE_ENABLED:'1'},{GOJUS_QUERY_OIDC_WORKER_DEPLOYMENT_ID:undefined}])assert.equal(await verifyQueryPeerOidc({...args,env:{...env,...patch}}),false);
+  const issuerToken=token({project:'flipform',project_id:env.GOJUS_QUERY_OIDC_ISSUER_PROJECT_ID,deployment_id:env.GOJUS_QUERY_OIDC_ISSUER_DEPLOYMENT_ID,sub:'owner:'+team+':project:flipform:environment:production'});
+  assert.equal(await verifyQueryPeerOidc({...args,peer:'issuer',env:{...env,VERCEL_URL:'flip-browser-fixture-agenciarhodes-2076s-projects.vercel.app'},token:issuerToken}),true);
+  assert.equal(await verifyQueryPeerOidc({...args,token:issuerToken}),false);
+  const headers=queryOidcHeaders(args.token);
+  assert.equal(headers['x-flip-gojus-oidc'],args.token);
+  assert.equal(headers['x-vercel-trusted-oidc-idp-token'],args.token);
+  assert.equal(queryOidcHeaders('invalid'),null);
+});
