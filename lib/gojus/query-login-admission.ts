@@ -1,5 +1,6 @@
 import 'server-only';
-import {createHash,createPrivateKey} from 'node:crypto';
+import {createHash,createPrivateKey,createPublicKey} from 'node:crypto';
+import {verifyQueryWorkerRegistration} from '@/workers/browser/query-worker-identity.mjs';
 import {currentVaultKey,openCredential} from '@/lib/universal-connectors/vault';
 import {GOJUS_LOGIN_URL,queryVaultBinding} from './personal-account-rules';
 import {validatedLogin} from './login-rules';
@@ -131,15 +132,15 @@ export async function consumeQueryAdmission(b:QueryBinding,p:QueryOperatorProof,
 }
 
 
-// Internal issuer only. The future orchestrator must authenticate and bind recipient registration,
+// Internal issuer only. The future orchestrator must enforce network identity and challenge provenance,
 // establish scope/proof from the verified server session, and enforce billing and cost policy.
 // No public route, worker network call, or automatic credential retrieval is introduced here.
-export async function issueReservedQueryEnvelope(scope:QueryScope,proof:QueryOperatorProof,recipientPublicKey:string,db:Db=prisma,env:Env=process.env){
+export async function issueReservedQueryEnvelope(scope:QueryScope,proof:QueryOperatorProof,registration:unknown,db:Db=prisma,env:Env=process.env){
   try{
     if(env.GOJUS_QUERY_VAULT_TRANSPORT_ENABLED!=='1'||!allowedConfig(env,scope))return null;
     // Snapshot primitive-only trusted inputs before the asynchronous transaction.
     const s={...scope},p={...proof};
-    if(!validScope(s,p,Date.now())||typeof recipientPublicKey!=='string'||recipientPublicKey.length!==59)return null;
+    if(!validScope(s,p,Date.now())||env.GOJUS_QUERY_WORKER_IDENTITY_ENABLED!=='1')return null;
     const raw=env.GOJUS_QUERY_ISSUER_SIGNING_KEY||'';
     if(!/^[A-Za-z0-9_-]{64}$/.test(raw))return null;
     const der=Buffer.from(raw,'base64url');
@@ -147,6 +148,8 @@ export async function issueReservedQueryEnvelope(scope:QueryScope,proof:QueryOpe
       if(der.length!==48||der.toString('base64url')!==raw)return null;
       const signer=createPrivateKey({key:der,format:'der',type:'pkcs8'});
       if(signer.asymmetricKeyType!=='ed25519')return null;
+      const recipientPublicKey=verifyQueryWorkerRegistration({registration,scope:s,issuerHost:env.VERCEL_URL,workerHost:env.GOJUS_QUERY_WORKER_HOST,issuerKey:createPublicKey(signer),workerPublicKey:env.GOJUS_QUERY_WORKER_PUBLIC_KEY});
+      if(!recipientPublicKey)return null;
       return await db.$transaction(async tx=>{
         const {now,epoch,credential}=await authorize(tx,s,p,env);
         // Authorize and lock the exact query slot before decrypting. No per-member slot fallback.

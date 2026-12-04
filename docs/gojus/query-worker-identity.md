@@ -1,0 +1,7 @@
+# GoJus — identidade criptográfica do worker (offline)
+
+O emissor assina um desafio com nonce aleatório, operação, tenant, operador, versão da credencial, runId, janela de 20s e par de hosts imutáveis de produção. O worker verifica a chave pública Ed25519 do emissor, gera sua própria chave efêmera X25519 e assina a inscrição com uma identidade Ed25519 distinta. O emissor verifica ambas as assinaturas, a chave pública do worker fixada na configuração, o escopo e o par de hosts antes de abrir o cofre. O emissor não aceita mais uma chave pública efêmera avulsa. A reserva persistente do runId permanece responsável pelo uso único. Nenhuma rota ou chamada remota é adicionada.
+
+Configuração futura do emissor: GOJUS_QUERY_WORKER_IDENTITY_ENABLED=1, GOJUS_QUERY_WORKER_HOST (host imutável), GOJUS_QUERY_WORKER_PUBLIC_KEY (SPKI DER Ed25519 base64url). A chave privada do worker deve permanecer exclusivamente no projeto worker. O emissor mantém sua própria chave privada; o worker fixa a chave pública correspondente. Não provisionar neste PR.
+
+A autenticação de aplicação não substitui Trusted Sources/OIDC nem comprova identidade do deployment ou posse de chave no sandbox real. Antes de habilitar: criar orquestrador com sessão verificada, origem do desafio e prova do worker associadas ao runId, proteção de rede bidirecional, consumo autenticado, billing/RBAC, lifecycle, quotas, armar/parar, isolamento Chromium e egress. Testes locais/CI fictícios; sem login, VM, migração ou credenciais reais.
