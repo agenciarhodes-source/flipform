@@ -298,6 +298,35 @@ jobs:
           "${psql_local[@]}" -f tests/sql/cessao-predecessor.sql -f docs/operations/cc02b-operation-schema-DRAFT.sql -f docs/operations/cc03d-binding-schema-DRAFT.sql -f tests/sql/cessao-constraints.sql | tee "$RUNNER_TEMP/flipform-cessao-sql.log"
           grep -q 'CESSAO_DDL_REHEARSAL_OK' "$RUNNER_TEMP/flipform-cessao-sql.log"
 
+      - name: Cessao consolidated Prisma delta and empty rollback (disposable PostgreSQL)
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/assert-ci-local-db.mjs flipform_ci --require-direct
+          work="$RUNNER_TEMP/cessao-prisma-delta"
+          mkdir -p "$work"
+          python scripts/cessao-prisma-predecessor.py "$work/predecessor.prisma"
+          npx prisma migrate diff --from-schema-datamodel "$work/predecessor.prisma" --to-schema-datamodel prisma/schema.prisma --script > "$work/forward.sql"
+          npx prisma migrate diff --from-schema-datamodel prisma/schema.prisma --to-schema-datamodel "$work/predecessor.prisma" --script > "$work/reverse.sql"
+          python scripts/cessao-ddl-guard.py forward "$work/forward.sql"
+          python scripts/cessao-ddl-guard.py reverse "$work/reverse.sql"
+          sha256sum "$work/forward.sql" "$work/reverse.sql"
+          sudo -u postgres createdb flipform_cessao_full
+          export DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:5432/flipform_cessao_full?schema=public'
+          export DIRECT_URL="$DATABASE_URL"
+          node scripts/assert-ci-local-db.mjs flipform_cessao_full --require-direct
+          export PGPASSWORD=postgres
+          psql_local=(psql -X -h 127.0.0.1 -p 5432 -U postgres -d flipform_cessao_full -v ON_ERROR_STOP=1)
+          "${psql_local[@]}" -c 'CREATE EXTENSION IF NOT EXISTS vector'
+          npx prisma db push --schema "$work/predecessor.prisma" --skip-generate
+          "${psql_local[@]}" --single-transaction -f "$work/forward.sql"
+          npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+          "${psql_local[@]}" --single-transaction -f tests/sql/cessao-empty-rollback-guard.sql -f "$work/reverse.sql"
+          npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel "$work/predecessor.prisma" --exit-code
+          "${psql_local[@]}" --single-transaction -f "$work/forward.sql"
+          npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+          echo CESSAO_CONSOLIDATED_DELTA_OK
+
       - name: Global catalog additive SQL rehearsal (disposable PostgreSQL)
         run: |
           set -euo pipefail
