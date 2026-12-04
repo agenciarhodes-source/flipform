@@ -1,0 +1,10 @@
+# CC-03F — associação de casos externos a leads (QA sintético)
+
+Base: PR #726 merge 8874e7a50b45cadb3e0d02db08435ab5468c4784. Playwright aprovado; CI 47239873888 ainda em execução na última consulta. Não considerar o motor homologado antes do resultado.
+
+- CessaoCaseLead vincula um caso externo a um lead único com FKs compostas por tenant e RESTRICT. Índice composto aditivo em Lead. Auditoria histórica verifica shapes exatos; SQL DRAFT em docs, sem aplicação.
+- Serviço materializeSyntheticCases limitado a CI, PostgreSQL descartável, tenant cc03-qa-* e conexão desativada. Exige rascunho, reserva, configuração sintética ativa, oito etapas exatas, número conectado não legado e atendente ativa com concessão única não revogada. Lock por tenant e transação para criação do lead e associação. Não provisiona a operação.
+- Cria apenas placeholders sintéticos sem contato, sem valor de venda, sem mensagem e sem IA. Casos com aceite, rejeição possível, oferta escolhida ou repasse ficam em revisão; classificação conservadora e provisória, não contrato homologado do fornecedor. Nenhum caso vinculado tem lead atualizado pela rotina; mudanças externas continuam no snapshot, não sobrescrevem trabalho humano.
+- Limites explícitos de 100 criações por chamada e 1000 casos pendentes examinados; lote maior exige evolução de paginação. Não é importador de contatos reais. Testes na suíte PostgreSQL já existente verificam repetição, revisão, preservação de etapa/nome local, lead comercial, ausência de conversas e revogação. CI pendente. Não cria workflow.
+- Restam homologação de status e contato com fornecedor, resolução de duplicidade entre abas, regras de movimentação e valores, provisionamento de operação com aprovação, isolamento integral das rotas e mensagens, controle de concorrência com revogação por outras rotinas, autorização de migração/rollback e scheduler. O vínculo RESTRICT deve ser considerado no lifecycle de exclusão; nunca executar DDL produtivo por este PR.
+- Nenhuma chamada real, credencial, configuração, deploy manual, lead real ou banco de produção alterado. Não habilitar importação, mensagem ou operação real. Sem merge automático.
