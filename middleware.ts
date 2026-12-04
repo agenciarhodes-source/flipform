@@ -1,5 +1,5 @@
 import { dedicatedCessaoHttpAllowed } from '@/lib/cessao-credit/staging-target';
-import { stagingHttpRequestPermitted } from '@/lib/operation-access/staging-perimeter';
+import { stagingHttpRequestPermitted, stagingConfigUiRequestPermitted } from '@/lib/operation-access/staging-perimeter';
 import { operationQaRequestPermitted } from '@/lib/operation-access/qa-read-policy';
 import { NextResponse, NextRequest } from 'next/server';
 import { jwtVerify } from 'jose';
@@ -38,6 +38,10 @@ export async function middleware(req: NextRequest) {
   }
   if (!stagingHttpRequestPermitted(process.env, req.method, pathname)) {
     return NextResponse.json({error:'Ambiente em homologação isolada.',code:'OPERATION_HTTP_QUARANTINE'}, {status:403,headers:{'Cache-Control':'no-store'}});
+  }
+  if (req.method==='POST' && stagingConfigUiRequestPermitted(process.env,req.method,pathname) &&
+      req.headers.get('origin')!==req.nextUrl.origin) {
+    return NextResponse.json({error:'Origem inválida.'},{status:403,headers:{'Cache-Control':'no-store'}});
   }
   if (!operationQaRequestPermitted(process.env, req.nextUrl.hostname, req.method, pathname)) {
     return NextResponse.json({ error: 'Rota indisponível na homologação isolada.' }, { status: 403, headers: { 'Cache-Control': 'no-store' } });
