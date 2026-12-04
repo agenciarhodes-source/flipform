@@ -128,3 +128,26 @@ test('QA HTTP perimeter allows only exact synthetic GET endpoints',()=>{
   assert.equal(operationQaRequestPermitted({...env,CC02_OPERATION_QA_ENABLED:'0'},'localhost','POST','/api/leads'),true);
   assert.equal(operationQaRequestPermitted({...env,VERCEL:'1'},'example.invalid','GET','/dashboard'),true);
 });
+
+
+test('staging perimeter is tenant-bound, opt-in, deny by default and never enabled on production',async()=>{
+  const {stagingOperationPerimeterEnabled,stagingOperationReadAllowed,stagingOperationApiPermitted,STAGING_OPERATION_READ}=await import('../lib/operation-access/staging-perimeter');
+  const tenant='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const other='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const env={VERCEL:'1',VERCEL_ENV:'production',VERCEL_URL:'flipform-staging-abc123-agenciarhodes-2076s-projects.vercel.app',
+    CESSAO_CONFIG_STAGING_TENANT_ID:tenant,CESSAO_CONFIG_STAGING_ENABLED:'1',CESSAO_OPERATION_PERIMETER_ENABLED:'1'};
+  assert.equal(stagingOperationPerimeterEnabled(env,tenant),true);
+  assert.equal(stagingOperationReadAllowed(env,tenant),false);
+  assert.equal(stagingOperationApiPermitted(env,tenant,'GET',STAGING_OPERATION_READ),false);
+  const readEnv={...env,CESSAO_OPERATION_READ_ENABLED:'1'};
+  assert.equal(stagingOperationApiPermitted(readEnv,tenant,'GET',STAGING_OPERATION_READ),true);
+  for(const method of ['POST','PUT','PATCH','DELETE','HEAD','OPTIONS'])assert.equal(stagingOperationApiPermitted(readEnv,tenant,method,STAGING_OPERATION_READ),false);
+  for(const path of ['/api/leads','/api/pipelines','/api/inbox/conversations','/api/dashboard','/api/integrations/cessao-credit/config',STAGING_OPERATION_READ+'/',STAGING_OPERATION_READ+'/extra'])assert.equal(stagingOperationApiPermitted(readEnv,tenant,'GET',path),false);
+  assert.equal(stagingOperationApiPermitted(readEnv,other,'POST','/api/leads'),true);
+  assert.equal(stagingOperationReadAllowed(readEnv,other),false);
+  for(const invalid of [{...readEnv,VERCEL_URL:'flipform-production-abc123-agenciarhodes-2076s-projects.vercel.app'},{...readEnv,VERCEL_URL:'flipform-staging-abc123-agenciarhodes-2076s-projects.vercel.app.attacker.invalid'},{...readEnv,VERCEL_ENV:'preview'},{...readEnv,VERCEL:'0'},{...readEnv,CESSAO_CONFIG_STAGING_ENABLED:'0'},{...readEnv,CESSAO_OPERATION_PERIMETER_ENABLED:'0'}]){
+    assert.equal(stagingOperationPerimeterEnabled(invalid,tenant),false);
+    assert.equal(stagingOperationReadAllowed(invalid,tenant),false);
+    assert.equal(stagingOperationApiPermitted(invalid,tenant,'POST','/api/leads'),true);
+  }
+});
