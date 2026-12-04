@@ -82,7 +82,7 @@ import {sealCredential} from '../lib/universal-connectors/vault';
 import {GOJUS_LOGIN_URL,queryVaultBinding} from '../lib/gojus/personal-account-rules';
 import {queryEnvelopeBinding} from '../workers/browser/query-login-envelope.mjs';
 import {createQueryWorkerChallenge,registerQueryWorker,openRegisteredQueryOnce,signQueryConsume} from '../workers/browser/query-worker-identity.mjs';
-import {reserveQueryAdmission,consumeQueryAdmission,queryAdmissionGateKey,queryAdmissionRunKey,queryAdmissionBindingKey,queryCredentialVersion,issueReservedQueryEnvelope,consumeRegisteredQueryEnvelope,type QueryBinding} from '../lib/gojus/query-login-admission';
+import {reserveQueryAdmission,consumeQueryAdmission,queryAdmissionGateKey,queryAdmissionRunKey,queryAdmissionBindingKey,queryCredentialVersion,issueReservedQueryEnvelope,consumeRegisteredQueryEnvelope,queryPilotBudgetKeys,changeQueryPilotGate,type QueryBinding} from '../lib/gojus/query-login-admission';
 
 test('query admission validates live operator, separate grants, credential version, binding, gate and replay in PostgreSQL',{skip:process.env.CI!=='true'},async()=>{
   disposableOnly();
@@ -90,7 +90,8 @@ test('query admission validates live operator, separate grants, credential versi
   const uid=randomUUID(),tid=randomUUID(),cid=randomUUID(),suffix=randomUUID();
   const email=suffix+'@example.invalid';
   const gateKey=queryAdmissionGateKey(tid);
-  const touched=new Set<string>([gateKey]);
+  const budget=queryPilotBudgetKeys(tid);
+  const touched=new Set<string>([gateKey,...Object.values(budget)]);
   const initial={keyId:'synthetic',ciphertext:'synthetic-ciphertext-v1'};
   const credentialWhere={tenantId_connectionId:{tenantId:tid,connectionId:cid}};
   const env={VERCEL:'1',VERCEL_ENV:'production',VERCEL_URL:'flipform-fixture-agenciarhodes-2076s-projects.vercel.app',GOJUS_PERSONAL_ACCOUNTS_PRODUCTION_ENABLED:'1',GOJUS_PERSONAL_ACCOUNTS_PRODUCTION_TENANT_ID:tid,GOJUS_PERSONAL_ACCOUNTS_ENABLED:'0',GOJUS_QUERY_LOGIN_ADMISSION_ENABLED:'1',GOJUS_TRANSPORT_FIXTURE_ENABLED:'0',FLIP_BROWSER_QA_ENABLED:'0',GOJUS_LOGIN_CONFIG_ENABLED:'0',GOJUS_LOGIN_TEST_ENABLED:'0',GOJUS_PILOT_FIXTURE_ENABLED:'0'};
@@ -194,13 +195,26 @@ test('query admission validates live operator, separate grants, credential versi
     const blocked=fixture({credentialVersion:queryCredentialVersion(encrypted)});
     const registeredBlocked=registered(blocked.scope);
     const {registration:blockedRegistration}=registeredBlocked;
+    assert.equal(await issueReservedQueryEnvelope(blocked.scope,proof,blockedRegistration,a,issuerEnv),null);
+    assert.equal((await a.rateLimitBucket.findUniqueOrThrow({where:{keyHash:budget.quota}})).count,1);
+    await a.rateLimitBucket.update({where:{keyHash:budget.cooldown},data:{resetAt:new Date(0)}});
+    await a.rateLimitBucket.update({where:{keyHash:budget.quota},data:{count:5}});
+    assert.equal(await issueReservedQueryEnvelope(blocked.scope,proof,blockedRegistration,a,issuerEnv),null);
+    await a.rateLimitBucket.update({where:{keyHash:budget.quota},data:{count:1}});
     const blockedPacket=await issueReservedQueryEnvelope(blocked.scope,proof,blockedRegistration,a,issuerEnv);
     assert.ok(blockedPacket);
     touched.add(queryAdmissionBindingKey(queryEnvelopeBinding(blockedPacket) as QueryBinding,proof,epoch));
-    await a.rateLimitBucket.update({where:{keyHash:gateKey},data:{count:0,resetAt:new Date(),updatedAt:new Date()}});
+    assert.equal(await changeQueryPilotGate({tenantId:tid,actorId:uid},proof,'stop',a,{...issuerEnv,GOJUS_QUERY_LOGIN_ADMISSION_ENABLED:'0'}),true);
     assert.equal(await openRegisteredQueryOnce({registered:registeredBlocked,packet:blockedPacket,issuerKey:signer.publicKey,workerSigningKey:workerSigner.privateKey,requestConsume:(r:unknown,c:unknown)=>consumeRegisteredQueryEnvelope(blocked.scope,proof,r,c,b,issuerEnv),handle:async()=>{handled++;}}),false);
     assert.equal(handled,1);
     assert.equal(await issueReservedQueryEnvelope(fixture({credentialVersion:queryCredentialVersion(encrypted)}).scope,proof,blockedRegistration,a,issuerEnv),null);
+    assert.equal(await changeQueryPilotGate({tenantId:tid,actorId:uid},proof,'arm',a,{...issuerEnv,GOJUS_QUERY_LOGIN_ADMISSION_ENABLED:'0'}),false);
+    await a.tenantEntitlementGrant.updateMany({where:{tenantId:tid},data:{expiresAt:new Date(Date.now()+1_800_000)}});
+    assert.equal(await changeQueryPilotGate({tenantId:tid,actorId:uid},proof,'arm',a,issuerEnv),true);
+    assert.equal(await changeQueryPilotGate({tenantId:tid,actorId:uid},proof,'arm',b,issuerEnv),false);
+    assert.equal(await consumeRegisteredQueryEnvelope(blocked.scope,proof,blockedRegistration,signQueryConsume({registration:blockedRegistration,binding:queryEnvelopeBinding(blockedPacket),workerSigningKey:workerSigner.privateKey}),b,issuerEnv),null);
+    assert.equal(await changeQueryPilotGate({tenantId:tid,actorId:uid},proof,'stop',a,issuerEnv),true);
+    assert.equal(await a.auditLog.count({where:{tenantId:tid,entityType:'gojus_query_gate'}}),3);
     await a.universalConnectionCredential.update({where:credentialWhere,data:initial});
     const expiredAt=Date.now()-1000;
     await arm();
