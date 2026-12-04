@@ -1,7 +1,8 @@
 -- This guard is executed inside the same local transaction as reverse.sql.
 DO $$
-DECLARE t text;
-DECLARE n bigint;
+DECLARE
+  t text;
+  n bigint;
 BEGIN
   IF current_database() <> 'flipform_cessao_full' OR inet_server_addr() <> '127.0.0.1'::inet THEN
     RAISE EXCEPTION 'Disposable rollback target required';
