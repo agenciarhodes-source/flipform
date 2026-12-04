@@ -1,3 +1,4 @@
+import { stagingOperationReadAllowed } from './staging-perimeter';
 import type { Prisma } from '@prisma/client';
 import { can, getLeadScopeForRole } from '../rbac';
 import { numberScopeFor, numberScopeWhere } from '../inbox/number-access-rules';
@@ -5,13 +6,13 @@ import { scopeFromStored, type ScopeIdentity } from './stored-scope';
 import { operationPipelineWhere, operationLeadWhere, operationConversationWhere } from './policy';
 import type { ReadQuery } from './qa-read-policy';
 
-/** Internal synthetic-only read service. Caller must authenticate and verify billing. */
-export async function readOperationResource(tx: Prisma.TransactionClient, identity: ScopeIdentity, query: ReadQuery) {
+/** Minimal operation read service. Staging mode additionally requires explicit server flags. Caller authenticates and verifies billing. */
+export async function readOperationResource(tx: Prisma.TransactionClient, identity: ScopeIdentity, query: ReadQuery, mode: 'qa' | 'staging' = 'qa') {
   const tenantId = identity.tenantId;
   const permission = query.resource === 'pipelines' ? 'PIPELINES_VIEW' :
     query.resource === 'leads' ? 'LEADS_VIEW' : 'INBOX_VIEW';
   if (!tenantId || !identity.userId || !can(identity.role, permission)) return null;
-  const loaded = await loadQaOperationScope(tx, identity);
+  const loaded = await loadQaOperationScope(tx, identity, mode);
   if (!loaded) return null;
   const { scope, legacyNumberId } = loaded;
   const legacy = legacyNumberId === null ? null : { id: legacyNumberId };
@@ -66,9 +67,10 @@ export async function readOperationResource(tx: Prisma.TransactionClient, identi
   });
 }
 
-/** Shared resolver for the synthetic read route and the existing route adapters. */
-export async function loadQaOperationScope(tx: Prisma.TransactionClient, identity: ScopeIdentity) {
+/** Shared resolver: synthetic QA by default; explicit staging admission only. */
+export async function loadQaOperationScope(tx: Prisma.TransactionClient, identity: ScopeIdentity, mode: 'qa' | 'staging' = 'qa') {
   const tenantId = identity.tenantId;
+  if (mode === 'staging' && !stagingOperationReadAllowed(process.env, tenantId)) return null;
   const [tenant, membership, config, legacy] = await Promise.all([
     tx.tenant.findUnique({ where: { id: tenantId }, select: { slug: true, status: true } }),
     tx.tenantUser.findUnique({
@@ -91,7 +93,7 @@ export async function loadQaOperationScope(tx: Prisma.TransactionClient, identit
       orderBy: [{ connectedAt: 'asc' }, { id: 'asc' }], select: { id: true },
     }),
   ]);
-  if (!tenant || !/^cc0[23]-qa-[a-z0-9-]+$/.test(tenant.slug) || tenant.status !== 'active') return null;
+  if (!tenant || tenant.status !== 'active' || (mode === 'qa' && !/^cc0[23]-qa-[a-z0-9-]+$/.test(tenant.slug))) return null;
   const scope = scopeFromStored(identity, {
     membership: membership ? { ...membership, restriction: membership.operationRestriction } : null,
     config, legacyNumberId: legacy?.id ?? null,
