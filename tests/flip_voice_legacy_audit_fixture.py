@@ -139,10 +139,27 @@ OPERATION_MODELS["CessaoCaseSnapshot"] = """model CessaoCaseSnapshot {
   updatedAt DateTime @updatedAt @map("updated_at")
   sheet CessaoSheetSync @relation(fields: [tenantId, connectionId, externalSheetId], references: [tenantId, connectionId, externalSheetId], onDelete: Restrict)
 
+  leadLink CessaoCaseLead?
+
   @@id([tenantId, connectionId, externalSheetId, externalCaseId])
   @@map("cessao_case_snapshots")
 }"""
+OPERATION_MODELS["CessaoCaseLead"] = """model CessaoCaseLead {
+  tenantId String @map("tenant_id")
+  connectionId String @map("connection_id")
+  externalSheetId String @map("external_sheet_id")
+  externalCaseId String @map("external_case_id")
+  leadId String @map("lead_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  caseSnapshot CessaoCaseSnapshot @relation(fields: [tenantId, connectionId, externalSheetId, externalCaseId], references: [tenantId, connectionId, externalSheetId, externalCaseId], onDelete: Restrict)
+  lead Lead @relation(fields: [tenantId, leadId], references: [tenantId, id], onDelete: Restrict)
+
+  @@id([tenantId, connectionId, externalSheetId, externalCaseId])
+  @@unique([tenantId, leadId])
+  @@map("cessao_case_leads")
+}"""
 OPERATION_ADDITIONS = {
+    "Lead": {"cessaoCaseLead CessaoCaseLead?", "@@unique([tenantId, id])"},
     "Tenant": {"operationAccessConfig OperationAccessConfig?"},
     "TenantUser": {"operationRestriction OperationMemberRestriction?", "@@unique([tenantId, id])", "cessaoBindingDrafts CessaoBindingDraft[]"},
     "Pipeline": {"reservedOperation ReservedOperation?", "@@unique([tenantId, id])"},
