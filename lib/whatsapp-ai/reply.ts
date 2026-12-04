@@ -1,3 +1,4 @@
+import { requestGoJusAgentQuery } from '@/lib/gojus/agent-query-request';
 import { tenantHasFeature } from '@/lib/billing/tenant-features';
 import { setLeadCpf } from '@/lib/leads/cpf';
 import { findCpfInText, redactCpfText, redactCpfPayload } from '@/lib/leads/cpf-rules';
@@ -504,6 +505,7 @@ export async function replyToWhatsAppConversation(input: {
 
   try {
     let context = await buildPublicChatContext(runtime, turn);
+    const gojusNote = await requestGoJusAgentQuery({tenantId:input.tenantId,conversationId:conversation.id,messageId:latestInbound.id,agentId:runtime.id,channel:'whatsapp'});
     const recentOutbound = await prisma.message.findMany({
       where: { tenantId: input.tenantId, conversationId: conversation.id, direction: 'outbound', sentByUserId: null },
       orderBy: { createdAt: 'desc' },
@@ -573,7 +575,7 @@ export async function replyToWhatsAppConversation(input: {
           ? registrationNote({ companyName: conversation.tenant.name, registeredAt: registration.createdAt, now })
           : null,
         teamInvolved,
-      })}\n${replyLengthRule({ customerText: turnText, journeyStage: lastJourneyStage })}${documents ? `\n\n${documents.text}` : ''}${closing ? `\n\n${closing.instruction}` : ''}`,
+      })}\n${replyLengthRule({ customerText: turnText, journeyStage: lastJourneyStage })}${documents ? `\n\n${documents.text}` : ''}${closing ? `\n\n${closing.instruction}` : ''}${gojusNote ? `\n\n${gojusNote}` : ''}`,
       messages: cpfEnabled ? redactCpfPayload(extraUserNotes.length
         ? [...context.messages, { role: 'user' as const, content: extraUserNotes.join('\n') }]
         : context.messages) : extraUserNotes.length

@@ -1,4 +1,5 @@
 import 'server-only';
+import { requestGoJusAgentQuery } from '@/lib/gojus/agent-query-request';
 
 import { createHash, randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
@@ -292,6 +293,7 @@ export async function replyToInstagramConversation(input: {
 
   try {
     const context = await buildPublicChatContext(runtime, turn);
+    const gojusNote = await requestGoJusAgentQuery({tenantId:input.tenantId,conversationId:conversation.id,messageId:latestInbound.id,agentId:runtime.id,channel:'instagram'});
     const aiRepliesSoFar = await prisma.message.count({
       where: { tenantId: input.tenantId, conversationId: conversation.id, direction: 'outbound', sentByUserId: null },
     });
@@ -306,7 +308,7 @@ export async function replyToInstagramConversation(input: {
           introduction: whatsappIntroduction(settings.introduction, conversation.tenant.name),
           firstReply: aiRepliesSoFar === 0,
           firstName: clearFirstName(profile.name),
-        })}`,
+        })}${gojusNote ? `\n\n${gojusNote}` : ''}`,
         // The history only has text and voice notes, so what else the person sent (a photo, a shared
         // Reels) is always added here; without it a turn with only a photo or a Reels reached the AI empty.
         messages: notes.length
