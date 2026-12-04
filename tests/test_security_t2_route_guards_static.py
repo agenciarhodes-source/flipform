@@ -82,6 +82,8 @@ GUARDED = {
     "health/route.ts": "GET",
     # PR629 temporary diagnostics: preview-only, exact branch, expiring bearer and QA database target.
     "pr629-qa/db-target/route.ts": "isPr629DbAttestationAllowed(process.env)",
+    # Cessao: exact isolated deployment, short-lived independent token, read-only database probe.
+    "operation-access/staging/diagnostic/route.ts": "if(!hostedDiagnosticAllowed(process.env)||req.nextUrl.search)return missing()",
     # Fixed synthetic diagnostic: protected immutable Vercel staging hostname, flags fail closed,
     # no customer input or database/R2 access; independent token remains server-only.
     "diagnostics/flip-pdf/route.ts": "stagingPdfDiagnosticAllowed(process.env,req.nextUrl.hostname)",
@@ -268,3 +270,31 @@ def test_gojus_query_exchange_authenticates_peer_before_credentials():
     assert route.index("const body=await readProbeJson") < route.index("await consumeRegisteredQueryEnvelope(")
     assert "await lifecycleGuardInstalled(prisma)" in route
     assert "queryRuntimePerimeter" in route
+
+
+def test_cessao_hosted_diagnostic_authenticates_before_database_access():
+    route = (API / "operation-access/staging/diagnostic/route.ts").read_text(encoding="utf-8")
+    policy = (ROOT / "lib/cessao-credit/hosted-diagnostic-policy.ts").read_text(encoding="utf-8")
+    stages = [
+        "if(!hostedDiagnosticAllowed(process.env)||req.nextUrl.search)return missing()",
+        "req.headers.get('x-cessao-diagnostic-token')",
+        "if(!/^[A-Za-z0-9_-]{43}$/.test(token))return missing()",
+        "if(expected.length!==actual.length||!timingSafeEqual(expected,actual))return missing()",
+        "db=new PrismaClient({log:[]})",
+        "SET TRANSACTION READ ONLY",
+        "tx.$queryRaw<Result[]>",
+    ]
+    positions = [route.index(stage) for stage in stages]
+    assert positions == sorted(positions)
+    assert "createHash('sha256').update(token).digest()" in route
+    assert "status:404" in route and "'Cache-Control':'no-store'" in route
+    assert "dedicatedCessaoDeployment(env)&&dedicatedCessaoDatabaseAllowed(env)" in policy
+    assert "env.CESSAO_STAGING_HTTP_QUARANTINE==='1'" in policy
+    assert "env.PR629_BLOCK_EXTERNAL_EGRESS==='true'" in policy
+    assert "env.CESSAO_DIAGNOSTIC_ENABLED==='1'" in policy
+    assert "expiry>now&&expiry-now<=60*60*1000" in policy
+    assert "current_database()='flipform_staging'" in route
+    assert "CESSAO_QA_TENANT_ID" in route
+    assert not re.search(r"export (?:async )?function (POST|PUT|PATCH|DELETE)\b|export const (POST|PUT|PATCH|DELETE)\s*=", route)
+    assert "fetch(" not in route
+    assert "console." not in route
