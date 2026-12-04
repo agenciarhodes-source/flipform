@@ -7,12 +7,17 @@ const host=(v,p)=>typeof v==='string'&&v.endsWith(suffix)&&new RegExp('^'+p+'-[a
 const hex=/^[a-f0-9]{32}$/;
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const keys=(v,k)=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join(',')===k;
-export function queryProbeConfig(env,side,hostname){
+export function queryProbeConfig(env,side,hostname,authenticatedIssuer=''){
   if(!['issuer','worker'].includes(side)||env.GOJUS_QUERY_OIDC_PROBE_ENABLED!=='1'||env.GOJUS_QUERY_OIDC_ENABLED!=='1'||
     env.VERCEL!=='1'||env.VERCEL_ENV!=='production'||
     ['GOJUS_QUERY_LOGIN_ADMISSION_ENABLED','GOJUS_QUERY_VAULT_TRANSPORT_ENABLED','GOJUS_QUERY_WORKER_IDENTITY_ENABLED','GOJUS_QUERY_ORCHESTRATION_ENABLED','GOJUS_TRANSPORT_FIXTURE_ENABLED','GOJUS_PILOT_FIXTURE_ENABLED','FLIP_BROWSER_QA_ENABLED','GOJUS_LOGIN_TEST_ENABLED','GOJUS_LOGIN_CONFIG_ENABLED'].some(k=>env[k]!=='0'))return null;
-  const issuer=env.GOJUS_QUERY_PROBE_ISSUER_HOST||'',worker=env.GOJUS_QUERY_PROBE_WORKER_HOST||'';
-  if(!host(issuer,'flipform')||!host(worker,'flip-browser')||env.VERCEL_URL!==(side==='issuer'?issuer:worker)||hostname!==env.VERCEL_URL)return null;
+  // Own immutable hostname is provided by Vercel, not by an env pin requiring a redeploy.
+  // Only the nonce-only worker can obtain the issuer hostname from an authenticated packet.
+  const issuer=side==='issuer'?env.VERCEL_URL:(env.GOJUS_QUERY_PROBE_ISSUER_HOST||authenticatedIssuer);
+  const worker=side==='worker'?env.VERCEL_URL:env.GOJUS_QUERY_PROBE_WORKER_HOST;
+  if(!host(issuer,'flipform')||!host(worker,'flip-browser')||hostname!==env.VERCEL_URL)return null;
+  if(env.GOJUS_QUERY_PROBE_ISSUER_HOST&&env.GOJUS_QUERY_PROBE_ISSUER_HOST!==issuer)return null;
+  if(env.GOJUS_QUERY_PROBE_WORKER_HOST&&env.GOJUS_QUERY_PROBE_WORKER_HOST!==worker)return null;
   const tenantId=side==='issuer'?env.GOJUS_QUERY_OIDC_PROBE_TENANT_ID||'':'';
   if(side==='issuer'&&!uuid.test(tenantId))return null;
   return {issuer,worker,tenantId};
@@ -25,7 +30,7 @@ export function validQueryProbe(config,p,now=Date.now()){
     Number.isSafeInteger(p.issuedAtMs)&&Number.isSafeInteger(p.expiresAtMs)&&Number.isSafeInteger(now)&&p.issuedAtMs>0&&p.issuedAtMs<=now&&p.expiresAtMs>now&&p.expiresAtMs-p.issuedAtMs===20_000;
 }
 export async function readProbeJson(req,limit=2048){
-  if(req.headers.get('content-type')!=='application/json'||req.bodyUsed||!req.body)return null;
+  if(!/^application\/json(?:;\s*charset=utf-8)?$/i.test(req.headers.get('content-type')||'')||req.bodyUsed||!req.body)return null;
   const length=req.headers.get('content-length');
   if(length!==null&&(!/^[0-9]{1,5}$/.test(length)||Number(length)>limit))return null;
   const reader=req.body.getReader();let timer,size=0;const parts=[];
@@ -55,10 +60,10 @@ export async function queryProbeOutbound({config,packet,runtimeToken,request=fet
 // Nonce-only. Does not import the vault, worker credential protocol, Chromium or sandbox SDK.
 export async function queryProbeWorker({env,hostname,peerToken,runtimeToken,packet,request=fetch,clock=Date.now}){
   try{
-    const config=queryProbeConfig(env,'worker',hostname);
     const headers=queryOidcHeaders(runtimeToken);
-    if(!config||!headers||!validQueryProbe(config,packet,clock())||
-       !await verifyQueryProbeOidc({env,peer:'issuer',token:peerToken,request,clock}))return null;
+    if(!headers||!host(packet?.issuer,'flipform')||!await verifyQueryProbeOidc({env,peer:'issuer',token:peerToken,request,clock}))return null;
+    const config=queryProbeConfig(env,'worker',hostname,packet.issuer);
+    if(!config||!validQueryProbe(config,packet,clock()))return null;
     if(!validQueryProbe(config,packet,clock()))return null;
     const url='https://'+config.issuer+QUERY_PROBE_CALLBACK;
     const r=await request(url,{method:'POST',headers,body:JSON.stringify(packet),redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)});

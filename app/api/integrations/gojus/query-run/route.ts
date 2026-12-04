@@ -14,7 +14,7 @@ export const POST = withPermission('INTEGRATIONS_EDIT',async(req,session)=>{
     if(!queryRuntimePerimeter(process.env,'issuer',req.nextUrl.hostname)||!await lifecycleGuardInstalled(prisma))return json({ok:false},404);
     const prepared=await prepareVerifiedQueryPilot(req);
     if(!prepared||prepared.scope.tenantId!==session.tenantId||prepared.scope.actorId!==session.userId)return json({ok:false},404);
-    const outcome=await dispatchQueryRun({env:process.env,prepared});
+    const outcome=await dispatchQueryRun({env:process.env,prepared,runtimeToken:req.headers.get('x-vercel-oidc-token')});
     const consumed=await prisma.rateLimitBucket.findUnique({where:{keyHash:queryAdmissionRunKey(prepared.scope)},select:{count:true}});
     const result=outcome&&consumed?.count===1?outcome.result:'unavailable';
     const vmStopped=outcome?.vmStopped===true;
