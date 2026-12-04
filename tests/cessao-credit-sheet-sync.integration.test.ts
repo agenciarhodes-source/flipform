@@ -6,6 +6,8 @@ import { isDisposableOperationDb } from '../lib/operation-access/qa-read-policy'
 import { CESSAO_PROVIDER, CESSAO_AUTH } from '../lib/cessao-credit/config-policy';
 import { createPartnerReadClient } from '../lib/cessao-credit/partner-read-client';
 import { syncSyntheticSheet } from '../lib/cessao-credit/synthetic-sheet-sync';
+import { classifySyntheticCase, materializeSyntheticCases } from '../lib/cessao-credit/synthetic-case-materialization';
+import { CESSAO_STAGES, CESSAO_PIPELINE_NAME } from '../lib/cessao-credit/binding-policy';
 
 const syntheticKey='fjc_'+'a'.repeat(12)+'_'+'b'.repeat(64);
 const time1='2026-12-01T12:00:00Z',time2='2026-12-02T12:00:00Z';
@@ -65,6 +67,81 @@ test('synthetic sync: idempotence, revisions, rollback, sheet and tenant isolati
     await db.cessaoSheetSync.deleteMany({where:{tenantId:{in:tenants}}});
     await db.universalConnection.deleteMany({where:{tenantId:{in:tenants}}});
     await db.tenant.deleteMany({where:{id:{in:tenants}}});
+    await db.$disconnect();
+  }
+});
+
+
+test('initial synthetic classification never infers signature, rejection or payment',()=>{
+  const base={accepted:null,payoutCompleted:false,payoutBeforeAssignment:null,selectedOffer:null};
+  assert.equal(classifySyntheticCase(base),'new');
+  for(const row of [{...base,accepted:true},{...base,accepted:false},{...base,payoutCompleted:true},{...base,payoutBeforeAssignment:true},{...base,selectedOffer:1},null,{}])
+    assert.equal(classifySyntheticCase(row),'review');
+});
+
+test('case materialization creates one independent lead and preserves local work',{skip:process.env.CI!=='true'},async()=>{
+  if(!isDisposableOperationDb(process.env.DATABASE_URL)||!isDisposableOperationDb(process.env.DIRECT_URL))throw Error('Local DB required');
+  const db=new PrismaClient();
+  let tenantId:string|undefined,userId:string|undefined;
+  const suffix=randomUUID();
+  try{
+    const t=await db.tenant.create({data:{name:'Synthetic materialization',slug:'cc03-qa-materialize-'+suffix}});
+    tenantId=t.id;
+    const u=await db.user.create({data:{name:'Synthetic agent',email:'materialize-'+suffix+'@example.invalid',passwordHash:'synthetic-unusable'}});
+    userId=u.id;
+    const member=await db.tenantUser.create({data:{tenantId:t.id,userId:u.id,role:'agent'}});
+    const connection=await db.universalConnection.create({data:{tenantId:t.id,providerId:CESSAO_PROVIDER,authMethod:CESSAO_AUTH,enabled:false}});
+    const sales=await db.pipeline.create({data:{tenantId:t.id,name:'Sales',isDefault:true,stages:{create:{name:'New',orderIndex:0}}},include:{stages:true}});
+    const commercial=await db.lead.create({data:{tenantId:t.id,pipelineId:sales.id,stageId:sales.stages[0]!.id,name:'Existing sales lead',phone:'000000000'}});
+    const pipeline=await db.pipeline.create({data:{tenantId:t.id,name:CESSAO_PIPELINE_NAME,isDefault:false,stages:{create:CESSAO_STAGES.map((s,i)=>({name:s.name,color:s.color,orderIndex:i}))}},include:{stages:true}});
+    await db.tenantWhatsAppConnection.create({data:{tenantId:t.id,wabaId:'qa-'+suffix,phoneNumberId:'legacy-'+suffix,connectedAt:new Date('2026-01-01')}});
+    const wa=await db.tenantWhatsAppConnection.create({data:{tenantId:t.id,wabaId:'qa-'+suffix,phoneNumberId:'credit-'+suffix,connectedAt:new Date('2026-02-01')}});
+    await db.operationAccessConfig.create({data:{tenantId:t.id,enabled:true}});
+    await db.reservedOperation.create({data:{tenantId:t.id,pipelineId:pipeline.id,whatsappConnectionId:wa.id}});
+    await db.operationMemberRestriction.create({data:{tenantId:t.id,membershipId:member.id}});
+    await db.operationMemberGrant.create({data:{tenantId:t.id,membershipId:member.id,pipelineId:pipeline.id}});
+    await db.cessaoBindingDraft.create({data:{tenantId:t.id,connectionId:connection.id,membershipId:member.id,whatsappConnectionId:wa.id,updatedBy:u.id}});
+    const key={tenantId:t.id,connectionId:connection.id,externalSheetId:'sheet-a'};
+    const fresh={...item('new',1,time1),selected_offer:null};
+    const accepted={...item('accepted',1,time1),offer_accepted:true};
+    await syncSyntheticSheet(db,key,client([fresh,accepted]));
+    assert.deepEqual(await materializeSyntheticCases(db,key),{created:1,review:1,remainingEligible:0});
+    assert.deepEqual(await materializeSyntheticCases(db,key),{created:0,review:1,remainingEligible:0});
+    const link=await db.cessaoCaseLead.findFirstOrThrow({where:key,include:{lead:true}});
+    assert.equal(link.externalCaseId,'new');
+    assert.equal(link.lead.assignedTo,u.id);
+    assert.equal(link.lead.pipelineId,pipeline.id);
+    assert.equal(link.lead.status,'open');
+    assert.equal(link.lead.saleValueCents,null);
+    assert.equal(link.lead.phone,null);
+    const next=pipeline.stages.find(s=>s.orderIndex===1)!;
+    await db.lead.update({where:{id:link.leadId},data:{stageId:next.id,name:'Local work preserved'}});
+    await syncSyntheticSheet(db,key,client([{...fresh,revision:2,updated_at:time2,offer_accepted:true}],'2026-12-01T11:59:00.000Z'));
+    assert.equal((await materializeSyntheticCases(db,key)).created,0);
+    const preserved=await db.lead.findUniqueOrThrow({where:{id:link.leadId}});
+    assert.equal(preserved.stageId,next.id);
+    assert.equal(preserved.name,'Local work preserved');
+    assert.equal((await db.lead.findUniqueOrThrow({where:{id:commercial.id}})).name,'Existing sales lead');
+    assert.equal(await db.conversation.count({where:{tenantId:t.id}}),0);
+    await db.operationMemberGrant.update({where:{tenantId_membershipId_pipelineId:{tenantId:t.id,membershipId:member.id,pipelineId:pipeline.id}},data:{revokedAt:new Date()}});
+    await assert.rejects(materializeSyntheticCases(db,key),/CESSAO_AGENT_UNAVAILABLE/);
+  }finally{
+    if(tenantId){
+      const where={tenantId};
+      await db.cessaoCaseLead.deleteMany({where});
+      await db.cessaoCaseSnapshot.deleteMany({where});
+      await db.cessaoSheetSync.deleteMany({where});
+      await db.cessaoBindingDraft.deleteMany({where});
+      await db.operationMemberGrant.deleteMany({where});
+      await db.operationMemberRestriction.deleteMany({where});
+      await db.reservedOperation.deleteMany({where});
+      await db.operationAccessConfig.deleteMany({where});
+      await db.lead.deleteMany({where});
+      await db.universalConnection.deleteMany({where});
+      await db.tenantWhatsAppConnection.deleteMany({where});
+      await db.tenant.delete({where:{id:tenantId}});
+    }
+    if(userId)await db.user.delete({where:{id:userId}});
     await db.$disconnect();
   }
 });
