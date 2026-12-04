@@ -317,3 +317,39 @@ test('query OIDC verifies RSA signature and exact team, production project and d
 
 
 import {queryProbeConfig,newQueryProbe,queryProbeOutbound,queryProbeWorker,QUERY_PROBE_PATH,QUERY_PROBE_CALLBACK} from '../workers/browser/query-oidc-probe.mjs';
+
+
+import {queryRuntimeConfig,runQueryVm,stopQueryVmPass} from '../workers/browser/query-pilot-runtime.mjs';
+import {queryRuntimePerimeter,dispatchQueryRun,handleQueryRun} from '../workers/browser/query-pilot-http.mjs';
+test('operational query VM has a hard timeout, restricted network, stdin-only credential delivery and mandatory stop',async()=>{
+  const env={GOJUS_QUERY_EXTERNAL_LOGIN_ENABLED:'1',GOJUS_QUERY_EGRESS_VERIFIED:'1',GOJUS_QUERY_SNAPSHOT_ID:'snap_fixture',GOJUS_QUERY_SUCCESS_URL:'https://sistema.gojus.com.br/fixture-landing',GOJUS_QUERY_LOGIN_POST_URL:'https://sistema.gojus.com.br/user/login'};
+  const config=queryRuntimeConfig(env);
+  assert.ok(config);
+  assert.equal(queryRuntimeConfig({...env,GOJUS_QUERY_EGRESS_VERIFIED:'0'}),null);
+  assert.equal(queryRuntimeConfig({...env,GOJUS_QUERY_SUCCESS_URL:'https://other.invalid/'}),null);
+  const plain=Buffer.from(JSON.stringify(envelopeLogin));let stopped=0,seen=0;
+  const createSandbox=async opts=>{
+    assert.equal(opts.timeout,60000);assert.equal(opts.persistent,false);assert.deepEqual(opts.ports,[]);
+    assert.deepEqual(opts.networkPolicy,{allow:['sistema.gojus.com.br']});assert.equal(opts.name,'flip-browser-query-'+envelopeScope.runId);
+    return {writeFiles:async files=>{assert.equal(files.length,1);assert.equal(files[0].path,'query-login.mjs');assert.ok(!files[0].content.includes(Buffer.from(envelopeLogin.password)));},runCommand:async cmd=>{
+      assert.equal(cmd.stdin,true);assert.equal(cmd.detached,true);assert.ok(!JSON.stringify(cmd).includes(envelopeLogin.password));
+      return {writeStdin:async b=>{assert.deepEqual(JSON.parse(b.toString()),envelopeLogin);seen++;},closeStdin:async()=>{},wait:async()=>({exitCode:0,stdout:async()=>JSON.stringify({result:'login_ok',sessionClosed:true})})};
+    },stop:async()=>{stopped++;}};
+  };
+  assert.deepEqual(await runQueryVm({config,runId:envelopeScope.runId,plain,createSandbox}),{result:'login_ok',vmStopped:true});
+  assert.equal(stopped,1);assert.equal(seen,1);assert.ok(plain.every(v=>v===0));
+  assert.deepEqual(await runQueryVm({config,runId:envelopeScope.runId,plain:Buffer.from('fixture'),createSandbox:async()=>({writeFiles:async()=>{throw Error('test');},stop:async()=>{stopped++;}})}),{result:'unavailable',vmStopped:true});
+  assert.equal(stopped,2);
+  assert.deepEqual(await runQueryVm({config,runId:envelopeScope.runId,plain:Buffer.from('fixture'),createSandbox:async()=>({writeFiles:async()=>{throw Error('test');},stop:async()=>{throw Error('test');}})}),{result:'unavailable',vmStopped:false});
+  const names=['flip-browser-query-'+envelopeScope.runId];
+  const stop=await stopQueryVmPass(async opts=>{assert.equal(opts.namePrefix,'flip-browser-query-');return names.map(name=>({name,status:'running'}));},async opts=>{assert.equal(opts.resume,false);return {status:'running',stop:async()=>{stopped++;}};});
+  assert.deepEqual(stop,{stopped:1,failed:0});
+  await assert.rejects(stopQueryVmPass(async()=>[{name:'flip-browser-pilot-'+envelopeScope.runId,status:'running'}],async()=>{throw Error('must not call');}));
+});
+test('operational transport refuses disabled flags and staging without network or sandbox contact',async()=>{
+  const env={VERCEL:'1',VERCEL_ENV:'production',VERCEL_URL:'flipform-fixture-agenciarhodes-2076s-projects.vercel.app'};
+  assert.equal(queryRuntimePerimeter(env,'issuer',env.VERCEL_URL),false);
+  const mustNot=async()=>{assert.fail('must not call');};
+  assert.equal(await dispatchQueryRun({env,prepared:{},request:mustNot}),null);
+  assert.equal(await handleQueryRun({env:{...env,VERCEL_URL:'flip-browser-staging-fixture-agenciarhodes-2076s-projects.vercel.app'},hostname:'flip-browser-staging-fixture-agenciarhodes-2076s-projects.vercel.app',peerToken:'invalid',body:{},createSandbox:mustNot,request:mustNot}),null);
+});

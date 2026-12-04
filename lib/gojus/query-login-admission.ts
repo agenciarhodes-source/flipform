@@ -83,6 +83,8 @@ async function authorize(tx:Tx,s:QueryScope,p:QueryOperatorProof,env:Env){
   const now=await dbNow(tx);
   if(gate?.count!==1||gate.reset_at.getTime()<=now.getTime()||gate.reset_at.getTime()-now.getTime()>armMs||gate.reset_at.getTime()<s.expiresAtMs||gate.updated_at.getTime()>s.issuedAtMs)throw deny();
   await lockOperator(tx,s.tenantId,s.actorId,p);
+  const subscription=await tx.subscription.findFirst({where:{tenantId:s.tenantId},orderBy:[{createdAt:'desc'},{id:'desc'}],select:{status:true}});
+  if(subscription&&!['active','courtesy','trialing'].includes(subscription.status))throw deny();
   const grants=await tx.$queryRaw<Array<{feature:string}>>`
     SELECT feature FROM tenant_entitlement_grants WHERE tenant_id=${s.tenantId}
       AND feature IN ('gojus_robot','gojus_personal_accounts') AND enabled=true AND revoked_at IS NULL

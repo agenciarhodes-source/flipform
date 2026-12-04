@@ -22,7 +22,7 @@ function accountVaultKey(actor:Actor){
     UNIVERSAL_CONNECT_VAULT_KEY_ID:process.env.GOJUS_PRODUCTION_VAULT_KEY_ID
   });
 }
-async function lifecycleGuardInstalled(db:Pick<Prisma.TransactionClient,'$queryRaw'>){
+export async function lifecycleGuardInstalled(db:Pick<Prisma.TransactionClient,'$queryRaw'>){
   const rows=await db.$queryRaw<Array<{installed:boolean}>>`
     SELECT EXISTS (
       SELECT 1 FROM pg_catalog.pg_trigger t

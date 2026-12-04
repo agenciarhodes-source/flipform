@@ -16,6 +16,12 @@
     },
     "api/query-oidc-probe.mjs": {
       "maxDuration": 15
+    },
+    "api/query-run.mjs": {
+      "maxDuration": 90
+    },
+    "api/query-stop.mjs": {
+      "maxDuration": 60
     }
   }
 }
