@@ -1,3 +1,4 @@
+import { stagingOperationApiPermitted } from './operation-access/staging-perimeter';
 import { operationQaApiPermitted } from './operation-access/qa-read-policy';
 import bcrypt from "bcryptjs";
 import { cookies } from "next/headers";
@@ -212,6 +213,9 @@ export function withAuth<T = any>(
     if (!operationQaApiPermitted(process.env, req.nextUrl.hostname, req.method, req.nextUrl.pathname)) {
       return NextResponse.json({ error: 'Rota indisponível na homologação de operações.' }, { status: 403 });
     }
+    if (!stagingOperationApiPermitted(process.env, session.tenantId, req.method, req.nextUrl.pathname)) {
+      return NextResponse.json({error:'Operação em homologação isolada.',code:'OPERATION_PERIMETER'}, {status:403,headers:{'Cache-Control':'no-store'}});
+    }
     return handler(req, session, ctx);
   };
 }
@@ -239,6 +243,9 @@ export function withPlatformAdmin<T = any>(
         { error: "Acesso restrito ao Super Admin da plataforma." },
         { status: 403 },
       );
+    }
+    if (!stagingOperationApiPermitted(process.env, session.tenantId, req.method, req.nextUrl.pathname)) {
+      return NextResponse.json({error:'Operação em homologação isolada.',code:'OPERATION_PERIMETER'}, {status:403,headers:{'Cache-Control':'no-store'}});
     }
     return handler(req, session, ctx);
   };
