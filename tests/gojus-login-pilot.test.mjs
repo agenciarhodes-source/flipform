@@ -382,3 +382,28 @@ test('SPA login permits only the observed token POST once and bounded session bo
     assert.equal(decide('https://other.invalid/',method,true,true),'deny');
   }
 });
+
+import {gojusStatusIntent,gojusAgentQueryAllowed,interpretGoJusCaseRead} from '../lib/gojus/agent-query-policy.mjs';
+test('GoJus agent intent and explicit tenant/channel/agent gate',()=>{
+  assert.equal(gojusStatusIntent('Como está o meu processo?'),true);
+  assert.equal(gojusStatusIntent('Qual o status do meu benefício?'),true);
+  assert.equal(gojusStatusIntent('Quero consultar o processo de outra pessoa'),false);
+  assert.equal(gojusStatusIntent('Olá, quero contratar vocês'),false);
+  const scope={tenantId:'qa-tenant',agentId:'qa-camila',conversationId:'qa-conversation',messageId:'qa-message',channel:'whatsapp'};
+  const env={VERCEL:'1',VERCEL_ENV:'production',VERCEL_URL:'flipform-fixture-agenciarhodes-2076s-projects.vercel.app',GOJUS_AGENT_QUERY_REQUESTS_ENABLED:'1',GOJUS_AGENT_QUERY_TENANT_ID:'qa-tenant',GOJUS_QUERY_CAMILA_AGENT_ID:'qa-camila',GOJUS_QUERY_HELENA_AGENT_ID:'qa-helena'};
+  assert.equal(gojusAgentQueryAllowed(env,scope),true);
+  assert.equal(gojusAgentQueryAllowed({...env,GOJUS_AGENT_QUERY_REQUESTS_ENABLED:'0'},scope),false);
+  assert.equal(gojusAgentQueryAllowed(env,{...scope,tenantId:'other-tenant'}),false);
+  assert.equal(gojusAgentQueryAllowed(env,{...scope,channel:'instagram'}),false);
+  assert.equal(gojusAgentQueryAllowed(env,{...scope,channel:'instagram',agentId:'qa-helena'}),true);
+});
+test('GoJus query outcome is exact, complete, case bound and minimized',()=>{
+  const scope={cpf:'00000000000',clientId:'QA-C-1',caseId:'QA-P-1'};
+  const row={...scope,status:'fixture_reviewed',privateNotes:'never return this'};
+  const statuses=['fixture_reviewed'];
+  const read=matches=>interpretGoJusCaseRead(scope,{complete:true,matches},statuses);
+  assert.deepEqual(read([row]),{state:'verified',status:'fixture_reviewed'});
+  assert.deepEqual(read([]),{state:'not_found'});
+  for(const rows of [[row,row],[{...row,cpf:'11111111111'}],[{...row,caseId:'QA-P-2'}],[{...row,status:'unmapped'}]])assert.deepEqual(read(rows),{state:'manual_required'});
+  assert.deepEqual(interpretGoJusCaseRead(scope,{complete:false,matches:[row]},statuses),{state:'manual_required'});
+});
