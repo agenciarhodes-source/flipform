@@ -76,3 +76,102 @@ test('synthetic transport tickets are persistent, single-use, expire and reject 
     assert.equal(row.count,1);
   }finally{await clean();await Promise.all([a.$disconnect(),b.$disconnect()]);}
 });
+
+import {randomUUID,randomBytes,createHash} from 'node:crypto';
+import {reserveQueryAdmission,consumeQueryAdmission,queryAdmissionGateKey,queryAdmissionRunKey,queryAdmissionBindingKey,queryCredentialVersion,type QueryBinding} from '../lib/gojus/query-login-admission';
+
+test('query admission validates live operator, separate grants, credential version, binding, gate and replay in PostgreSQL',{skip:process.env.CI!=='true'},async()=>{
+  disposableOnly();
+  const a=new PrismaClient(),b=new PrismaClient();
+  const uid=randomUUID(),tid=randomUUID(),cid=randomUUID(),suffix=randomUUID();
+  const email=suffix+'@example.invalid';
+  const gateKey=queryAdmissionGateKey(tid);
+  const touched=new Set<string>([gateKey]);
+  const initial={keyId:'synthetic',ciphertext:'synthetic-ciphertext-v1'};
+  const credentialWhere={tenantId_connectionId:{tenantId:tid,connectionId:cid}};
+  const env={VERCEL:'1',VERCEL_ENV:'production',VERCEL_URL:'flipform-fixture-agenciarhodes-2076s-projects.vercel.app',GOJUS_PERSONAL_ACCOUNTS_PRODUCTION_ENABLED:'1',GOJUS_PERSONAL_ACCOUNTS_PRODUCTION_TENANT_ID:tid,GOJUS_PERSONAL_ACCOUNTS_ENABLED:'0',GOJUS_QUERY_LOGIN_ADMISSION_ENABLED:'1',GOJUS_TRANSPORT_FIXTURE_ENABLED:'0',FLIP_BROWSER_QA_ENABLED:'0',GOJUS_LOGIN_CONFIG_ENABLED:'0',GOJUS_LOGIN_TEST_ENABLED:'0',GOJUS_PILOT_FIXTURE_ENABLED:'0'};
+  let epoch='';
+  const arm=async()=>{
+    const now=new Date(Date.now()-1000),expiry=new Date(Date.now()+600_000);
+    const data={count:1,resetAt:expiry,updatedAt:now};
+    const gate=await a.rateLimitBucket.upsert({where:{keyHash:gateKey},create:{keyHash:gateKey,...data},update:data});
+    epoch=createHash('sha256').update(JSON.stringify(['gojus-query-admission:v1','epoch',gate.updatedAt.toISOString(),gate.resetAt.toISOString()])).digest('hex');
+  };
+  const proof={sessionVersion:0,mfaVerifiedAt:Math.floor(Date.now()/1000)-1};
+  function fixture(patch:Partial<QueryBinding['scope']>={}):QueryBinding{
+    const t=Date.now()-100;
+    const result:QueryBinding={scope:{operation:'ai_query_login',runId:randomBytes(16).toString('hex'),tenantId:tid,actorId:uid,credentialId:cid,credentialVersion:queryCredentialVersion(initial),issuedAtMs:t,expiresAtMs:t+20_000,...patch},recipientFingerprint:'a'.repeat(64),packetFingerprint:'b'.repeat(64)};
+    touched.add(queryAdmissionRunKey(result.scope));touched.add(queryAdmissionBindingKey(result,proof,epoch));
+    return result;
+  }
+  try{
+    await a.tenant.create({data:{id:tid,name:'Synthetic query admission',slug:'query-ci-'+suffix}});
+    await a.user.create({data:{id:uid,email,name:'Synthetic developer',passwordHash:'synthetic',mfaEnabledAt:new Date(),sessionVersion:0}});
+    await a.tenantUser.create({data:{tenantId:tid,userId:uid,role:'owner',status:'active'}});
+    await a.developerTenantGrant.create({data:{tenantId:tid,userId:uid,grantedById:uid}});
+    await a.allowedUser.create({data:{tenantId:tid,email,role:'owner',active:true,status:'active'}});
+    for(const feature of ['gojus_robot','gojus_personal_accounts'])await a.tenantEntitlementGrant.create({data:{tenantId:tid,feature,enabled:true,reason:'synthetic CI',approvedBy:uid,startsAt:new Date(Date.now()-60_000),expiresAt:new Date(Date.now()+900_000)}});
+    await a.universalConnection.create({data:{id:cid,tenantId:tid,providerId:'gojus_browser',authMethod:'browser_login:ai_query:v1',enabled:false}});
+    await a.universalConnectionCredential.create({data:{tenantId:tid,connectionId:cid,...initial}});
+    assert.equal(await reserveQueryAdmission(fixture(),proof,a,env),false);
+    await arm();
+    const first=fixture();
+    assert.equal(await reserveQueryAdmission(first,proof,a,{...env,GOJUS_QUERY_LOGIN_ADMISSION_ENABLED:'0'}),false);
+    assert.equal(await reserveQueryAdmission(first,proof,a,{...env,GOJUS_TRANSPORT_FIXTURE_ENABLED:'1'}),false);
+    assert.equal(await reserveQueryAdmission(first,{...proof,mfaVerifiedAt:proof.mfaVerifiedAt-600},a,env),false);
+    assert.equal(await consumeQueryAdmission(first,proof,a,env),false);
+    assert.equal(await reserveQueryAdmission(first,proof,a,env),true);
+    assert.equal(await reserveQueryAdmission(first,proof,b,env),false);
+    assert.equal(await reserveQueryAdmission({...first,packetFingerprint:'c'.repeat(64)},proof,b,env),false);
+    assert.equal(await consumeQueryAdmission({...first,packetFingerprint:'c'.repeat(64)},proof,b,env),false);
+    assert.equal(await consumeQueryAdmission({...first,recipientFingerprint:'d'.repeat(64)},proof,b,env),false);
+    const outcomes=await Promise.all([consumeQueryAdmission(first,proof,a,env),consumeQueryAdmission(first,proof,b,env)]);
+    assert.equal(outcomes.filter(Boolean).length,1);
+    assert.equal(await consumeQueryAdmission(first,proof,b,env),false);
+    assert.equal((await a.rateLimitBucket.findUniqueOrThrow({where:{keyHash:queryAdmissionRunKey(first.scope)}})).count,1);
+    const rotated=fixture();
+    assert.equal(await reserveQueryAdmission(rotated,proof,a,env),true);
+    await a.universalConnectionCredential.update({where:credentialWhere,data:{ciphertext:'synthetic-ciphertext-v2'}});
+    assert.equal(await consumeQueryAdmission(rotated,proof,b,env),false);
+    await a.universalConnectionCredential.update({where:credentialWhere,data:initial});
+    const loggedOut=fixture();
+    assert.equal(await reserveQueryAdmission(loggedOut,proof,a,env),true);
+    await a.user.update({where:{id:uid},data:{sessionVersion:1}});
+    assert.equal(await consumeQueryAdmission(loggedOut,proof,b,env),false);
+    await a.user.update({where:{id:uid},data:{sessionVersion:0}});
+    const revoked=fixture();
+    assert.equal(await reserveQueryAdmission(revoked,proof,a,env),true);
+    await a.developerTenantGrant.update({where:{tenantId_userId:{tenantId:tid,userId:uid}},data:{revokedAt:new Date()}});
+    assert.equal(await consumeQueryAdmission(revoked,proof,b,env),false);
+    await a.developerTenantGrant.update({where:{tenantId_userId:{tenantId:tid,userId:uid}},data:{revokedAt:null}});
+    const grantRevoked=fixture();
+    assert.equal(await reserveQueryAdmission(grantRevoked,proof,a,env),true);
+    await a.tenantEntitlementGrant.updateMany({where:{tenantId:tid,feature:'gojus_robot'},data:{revokedAt:new Date()}});
+    assert.equal(await consumeQueryAdmission(grantRevoked,proof,b,env),false);
+    await a.tenantEntitlementGrant.updateMany({where:{tenantId:tid,feature:'gojus_robot'},data:{revokedAt:null}});
+    const stopped=fixture();
+    assert.equal(await reserveQueryAdmission(stopped,proof,a,env),true);
+    await a.rateLimitBucket.update({where:{keyHash:gateKey},data:{count:0,updatedAt:new Date(),resetAt:new Date()}});
+    assert.equal(await consumeQueryAdmission(stopped,proof,b,env),false);
+    const expiredAt=Date.now()-1000;
+    await arm();
+    assert.equal(await reserveQueryAdmission(fixture({issuedAtMs:expiredAt-20_000,expiresAtMs:expiredAt}),proof,a,env),false);
+    assert.equal(await reserveQueryAdmission(fixture({tenantId:randomUUID()}),proof,a,env),false);
+    const fail={$transaction:async()=>{throw Error('DB unavailable');}} as unknown as PrismaClient;
+    assert.equal(await reserveQueryAdmission(fixture(),proof,fail,env),false);
+    assert.equal(await consumeQueryAdmission(fixture(),proof,fail,env),false);
+    assert.equal(await a.universalConnectionAudit.count({where:{tenantId:tid,connectionId:cid,action:'gojus.query_admission.consumed'}}),1);
+  }finally{
+    await a.rateLimitBucket.deleteMany({where:{keyHash:{in:[...touched]}}});
+    await a.universalConnectionAudit.deleteMany({where:{tenantId:tid}});
+    await a.universalConnectionCredential.deleteMany({where:{tenantId:tid}});
+    await a.universalConnection.deleteMany({where:{tenantId:tid}});
+    await a.tenantEntitlementGrant.deleteMany({where:{tenantId:tid}});
+    await a.developerTenantGrant.deleteMany({where:{tenantId:tid}});
+    await a.allowedUser.deleteMany({where:{tenantId:tid}});
+    await a.tenantUser.deleteMany({where:{tenantId:tid}});
+    await a.user.deleteMany({where:{id:uid}});
+    await a.tenant.deleteMany({where:{id:tid}});
+    await Promise.all([a.$disconnect(),b.$disconnect()]);
+  }
+});
