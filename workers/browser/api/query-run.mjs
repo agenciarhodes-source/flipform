@@ -6,7 +6,7 @@ export function queryRunHandler(env=process.env,createSandbox=options=>Sandbox.c
     const deny=()=>res.status(404).json({ok:false});
     try{
       if(req.method!=='POST'||req.url!=='/api/query-run'||req.headers['content-type']!=='application/json')return deny();
-      const result=await handleQueryRun({env,hostname:req.headers.host,peerToken:req.headers['x-flip-gojus-oidc'],body:req.body,createSandbox,request});
+      const result=await handleQueryRun({env,hostname:req.headers.host,peerToken:req.headers['x-flip-gojus-oidc'],body:req.body,createSandbox,runtimeToken:typeof req.headers['x-vercel-oidc-token']==='string'?req.headers['x-vercel-oidc-token']:null,request});
       return result?res.status(200).json(result):deny();
     }catch{return deny();}
   };

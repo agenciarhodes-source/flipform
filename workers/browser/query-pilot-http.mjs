@@ -28,8 +28,8 @@ function key(raw,kind){
     if(k.asymmetricKeyType!=='ed25519')throw deny();return k;
   }finally{der.fill(0);}
 }
-// Runtime identity supplied by the platform. Never use the browser's authorization header.
-const runtimeToken=env=>env.VERCEL_OIDC_TOKEN||'';
+// Runtime token is explicitly supplied by the Vercel function's platform-injected request header.
+// No build-token fallback; never forward the incoming peer token as our own identity.
 async function post(hostname,path,body,token,request,timeout,limit=16384){
   const headers=queryOidcHeaders(token);
   if(!headers)throw deny();
@@ -38,26 +38,26 @@ async function post(hostname,path,body,token,request,timeout,limit=16384){
   if(r.status!==200||r.redirected||r.url!==url){await r.body?.cancel().catch(()=>{});throw deny();}
   const value=await readProbeJson(r,limit);if(!value)throw deny();return value;
 }
-export async function dispatchQueryRun({env,prepared,request=fetch}){
+export async function dispatchQueryRun({env,prepared,runtimeToken=/** @type {string | null} */ (null),request=fetch}){
   try{
     if(!queryRuntimePerimeter(env,'issuer',env.VERCEL_URL)||!host(env.GOJUS_QUERY_WORKER_HOST,'flip-browser')||!prepared)return null;
-    const result=await post(env.GOJUS_QUERY_WORKER_HOST,QUERY_RUN_PATH,{request:prepared.request,proof:prepared.proof},runtimeToken(env),request,85_000,512);
+    const result=await post(env.GOJUS_QUERY_WORKER_HOST,QUERY_RUN_PATH,{request:prepared.request,proof:prepared.proof},runtimeToken,request,85_000,512);
     if(!keys(result,'result,runId,vmStopped')||result.runId!==prepared.scope.runId||!['login_ok','manual_required','unavailable'].includes(result.result)||typeof result.vmStopped!=='boolean')return null;
     return result;
   }catch{return null;}
 }
-export async function handleQueryRun({env,hostname,peerToken,body,createSandbox,request=fetch,clock=Date.now}){
+export async function handleQueryRun({env,hostname,peerToken,body,createSandbox,runtimeToken=/** @type {string | null} */ (null),request=fetch,clock=Date.now}){
   try{
     if(!queryRuntimePerimeter(env,'worker',hostname)||!keys(body,'proof,request')||!keys(body.proof,'mfaVerifiedAt,sessionVersion')||
       !Number.isSafeInteger(body.proof.mfaVerifiedAt)||!Number.isSafeInteger(body.proof.sessionVersion)||
       !await verifyQueryReleaseOidc({env,peer:'issuer',token:peerToken,request,clock}))return null;
-    const config=queryRuntimeConfig(env);if(!config)return null;
+    const config=queryRuntimeConfig(env);if(!config||!queryOidcHeaders(runtimeToken))return null;
     const issuerHost=body.request?.challenge?.issuerHost;
     if(!host(issuerHost,'flipform'))return null;
     const issuerKey=key(env.GOJUS_QUERY_ISSUER_PUBLIC_KEY,'public'),workerSigningKey=key(env.GOJUS_QUERY_WORKER_SIGNING_KEY,'private');
     const registered=registerQueryWorker({request:body.request,issuerHost,workerHost:hostname,issuerKey,workerSigningKey,clock});
     const runId=registered.registration.challenge.scope.runId;
-    const token=runtimeToken(env);
+    const token=runtimeToken;
     const packet=await post(issuerHost,QUERY_EXCHANGE_PATH,{phase:'issue',registration:registered.registration,proof:body.proof},token,request,6500);
     let result={result:'unavailable',vmStopped:false};
     const opened=await openRegisteredQueryOnce({registered,packet,issuerKey,workerSigningKey,clock,
@@ -73,12 +73,12 @@ function stopBytes(c,now){
     typeof c.nonce!=='string'||!/^[a-f0-9]{32}$/.test(c.nonce)||![c.issuedAtMs,c.expiresAtMs,now].every(Number.isSafeInteger)||c.issuedAtMs<=0||c.issuedAtMs>now||c.expiresAtMs<=now||c.expiresAtMs-c.issuedAtMs!==20_000)throw deny();
   return Buffer.from(JSON.stringify(['gojus-query-stop:v1',c.issuerHost,c.workerHost,c.nonce,c.issuedAtMs,c.expiresAtMs]));
 }
-export async function dispatchQueryStop({env,request=fetch,clock=Date.now}){
+export async function dispatchQueryStop({env,runtimeToken=/** @type {string | null} */ (null),request=fetch,clock=Date.now}){
   try{
     if(!queryRuntimePerimeter(env,'issuer',env.VERCEL_URL,true)||!host(env.GOJUS_QUERY_WORKER_HOST,'flip-browser'))return null;
     const now=clock(),claim={issuerHost:env.VERCEL_URL,workerHost:env.GOJUS_QUERY_WORKER_HOST,nonce:randomBytes(16).toString('hex'),issuedAtMs:now,expiresAtMs:now+20_000};
     const signature=sign(null,stopBytes(claim,now),key(env.GOJUS_QUERY_ISSUER_SIGNING_KEY,'private')).toString('base64url');
-    const result=await post(claim.workerHost,QUERY_STOP_PATH,{claim,signature},runtimeToken(env),request,55_000,512);
+    const result=await post(claim.workerHost,QUERY_STOP_PATH,{claim,signature},runtimeToken,request,55_000,512);
     return keys(result,'failed,ok,stopped,verificationRequired')&&typeof result.ok==='boolean'&&result.verificationRequired===true&&Number.isSafeInteger(result.stopped)&&result.stopped>=0&&Number.isSafeInteger(result.failed)&&result.failed>=0?result:null;
   }catch{return null;}
 }
