@@ -1,5 +1,5 @@
 import {NextResponse} from 'next/server';
-import {verifyQueryPeerOidc} from '@/workers/browser/query-peer-oidc.mjs';
+import {verifyQueryReleaseOidc} from '@/workers/browser/query-peer-oidc.mjs';
 import {queryRuntimePerimeter} from '@/workers/browser/query-pilot-http.mjs';
 import {readProbeJson} from '@/workers/browser/query-oidc-probe.mjs';
 import {issueReservedQueryEnvelope,consumeRegisteredQueryEnvelope} from '@/lib/gojus/query-login-admission';
@@ -14,7 +14,7 @@ export async function POST(req:Request){
   try{
     const url=new URL(req.url);
     if(!queryRuntimePerimeter(process.env,'issuer',url.hostname)||url.protocol!=='https:'||url.search||req.headers.get('content-type')!=='application/json')return deny();
-    if(!await verifyQueryPeerOidc({env:process.env,peer:'worker',token:req.headers.get('x-flip-gojus-oidc')}))return deny();
+    if(!await verifyQueryReleaseOidc({env:process.env,peer:'worker',token:req.headers.get('x-flip-gojus-oidc')}))return deny();
     const body=await readProbeJson(req,16384);
     if(!body||typeof body!=='object'||Array.isArray(body)||!await lifecycleGuardInstalled(prisma))return deny();
     const scope=body.registration?.challenge?.scope;

@@ -91,7 +91,7 @@ GUARDED = {
     # QA entitlement and persistent single-use consumption (tested below).
     "integrations/gojus/transport-fixture/consume/route.ts": "if(!validConsumeClaim(config,claim))return deny()",
     "integrations/gojus/query-oidc-probe/consume/route.ts": "if(!await verifyQueryProbeOidc(",
-    "integrations/gojus/query-run/exchange/route.ts": "if(!await verifyQueryPeerOidc(",
+    "integrations/gojus/query-run/exchange/route.ts": "if(!await verifyQueryReleaseOidc(",
     # PR01 Phase 1: always 404 when OFF; 503 when no M2M repository exists.
     "v1/status/route.ts": "apiV1Enabled(process.env)",
     # M2M route: bearer identity, tenant entitlement and distributed quota on every GET.
@@ -264,7 +264,7 @@ def test_gojus_oidc_probe_has_separate_machine_guard_and_no_vault():
 
 def test_gojus_query_exchange_authenticates_peer_before_credentials():
     route = (API / "integrations/gojus/query-run/exchange/route.ts").read_text(encoding="utf-8")
-    assert route.index("if(!await verifyQueryPeerOidc(") < route.index("const body=await readProbeJson") < route.index("await issueReservedQueryEnvelope(")
+    assert route.index("if(!await verifyQueryReleaseOidc(") < route.index("const body=await readProbeJson") < route.index("await issueReservedQueryEnvelope(")
     assert route.index("const body=await readProbeJson") < route.index("await consumeRegisteredQueryEnvelope(")
     assert "await lifecycleGuardInstalled(prisma)" in route
     assert "queryRuntimePerimeter" in route

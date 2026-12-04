@@ -1,5 +1,5 @@
 import {createPrivateKey,createPublicKey,randomBytes,sign,verify} from 'node:crypto';
-import {queryOidcHeaders,verifyQueryPeerOidc} from './query-peer-oidc.mjs';
+import {queryOidcHeaders,verifyQueryReleaseOidc} from './query-peer-oidc.mjs';
 import {registerQueryWorker,openRegisteredQueryOnce} from './query-worker-identity.mjs';
 import {readProbeJson} from './query-oidc-probe.mjs';
 import {queryRuntimeConfig,runQueryVm,stopQueryVmPass} from './query-pilot-runtime.mjs';
@@ -14,7 +14,7 @@ const activeFlags=['GOJUS_QUERY_LOGIN_ADMISSION_ENABLED','GOJUS_QUERY_VAULT_TRAN
 const offFlags=['GOJUS_QUERY_OIDC_PROBE_ENABLED','GOJUS_TRANSPORT_FIXTURE_ENABLED','GOJUS_PILOT_FIXTURE_ENABLED','FLIP_BROWSER_QA_ENABLED','GOJUS_LOGIN_TEST_ENABLED','GOJUS_LOGIN_CONFIG_ENABLED'];
 export function queryRuntimePerimeter(env,side,hostname,stop=false){
   if(!['issuer','worker'].includes(side)||env.VERCEL!=='1'||env.VERCEL_ENV!=='production'||
-    env.GOJUS_QUERY_OIDC_ENABLED!=='1'||offFlags.some(k=>env[k]!=='0')||(!stop&&activeFlags.some(k=>env[k]!=='1')))return false;
+    env.GOJUS_QUERY_OIDC_ENABLED!=='1'||env.GOJUS_QUERY_RELEASE_KEYS_VERIFIED!=='1'||offFlags.some(k=>env[k]!=='0')||(!stop&&activeFlags.some(k=>env[k]!=='1')))return false;
   const own=side==='issuer'?'flipform':'flip-browser';
   return host(env.VERCEL_URL,own)&&hostname===env.VERCEL_URL;
 }
@@ -49,7 +49,7 @@ export async function handleQueryRun({env,hostname,peerToken,body,createSandbox,
   try{
     if(!queryRuntimePerimeter(env,'worker',hostname)||!keys(body,'proof,request')||!keys(body.proof,'mfaVerifiedAt,sessionVersion')||
       !Number.isSafeInteger(body.proof.mfaVerifiedAt)||!Number.isSafeInteger(body.proof.sessionVersion)||
-      !await verifyQueryPeerOidc({env,peer:'issuer',token:peerToken,request,clock}))return null;
+      !await verifyQueryReleaseOidc({env,peer:'issuer',token:peerToken,request,clock}))return null;
     const config=queryRuntimeConfig(env);if(!config)return null;
     const issuerHost=body.request?.challenge?.issuerHost;
     if(!host(issuerHost,'flipform'))return null;
@@ -84,7 +84,7 @@ export async function dispatchQueryStop({env,request=fetch,clock=Date.now}){
 export async function handleQueryStop({env,hostname,peerToken,body,list,get,sleep,request=fetch,clock=Date.now}){
   try{
     if(!queryRuntimePerimeter(env,'worker',hostname,true)||!keys(body,'claim,signature')||body.claim?.workerHost!==hostname||
-       !await verifyQueryPeerOidc({env,peer:'issuer',token:peerToken,request,clock}))return null;
+       !await verifyQueryReleaseOidc({env,peer:'issuer',token:peerToken,request,clock}))return null;
     if(typeof body.signature!=='string'||!/^[A-Za-z0-9_-]{86}$/.test(body.signature))return null;
     const signature=Buffer.from(body.signature,'base64url');
     if(signature.length!==64||signature.toString('base64url')!==body.signature||!verify(null,stopBytes(body.claim,clock()),key(env.GOJUS_QUERY_ISSUER_PUBLIC_KEY,'public'),signature))return null;

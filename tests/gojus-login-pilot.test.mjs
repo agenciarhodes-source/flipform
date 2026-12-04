@@ -243,7 +243,7 @@ test('signed query consumption rejects unsigned, forged, cross-run and expired r
 
 
 import {sign as signOidc} from 'node:crypto';
-import {verifyQueryPeerOidc,verifyQueryProbeOidc,queryOidcHeaders,QUERY_OIDC_JWKS_URL} from '../workers/browser/query-peer-oidc.mjs';
+import {verifyQueryPeerOidc,verifyQueryProbeOidc,verifyQueryReleaseOidc,queryOidcHeaders,QUERY_OIDC_JWKS_URL} from '../workers/browser/query-peer-oidc.mjs';
 test('query OIDC verifies RSA signature and exact team, production project and deployment',async()=>{
   const now=1700000000000,sec=now/1000,clock=()=>now;
   const team='agenciarhodes-2076s-projects';
@@ -288,6 +288,8 @@ test('query OIDC verifies RSA signature and exact team, production project and d
   const documentedToken=token({deployment_id:undefined});
   assert.equal(await verifyQueryPeerOidc({...args,env:probeEnv,token:documentedToken}),false);
   assert.equal(await verifyQueryProbeOidc({...args,env:probeEnv,token:documentedToken}),true);
+  assert.equal(await verifyQueryReleaseOidc({...args,env:probeEnv,token:documentedToken}),false);
+  assert.equal(await verifyQueryReleaseOidc({...args,env:{...probeEnv,GOJUS_QUERY_OIDC_PROBE_ENABLED:'0',GOJUS_QUERY_RELEASE_KEYS_VERIFIED:'1'},token:documentedToken}),true);
   assert.equal(await verifyQueryProbeOidc({...args,env:{...probeEnv,GOJUS_QUERY_VAULT_TRANSPORT_ENABLED:'1'},token:documentedToken}),false);
   const config=queryProbeConfig(probeEnv,'issuer',probeEnv.VERCEL_URL);
   assert.ok(config);
