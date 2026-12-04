@@ -22,7 +22,7 @@ function parse(s,max){
   if(!v||typeof v!=='object'||Array.isArray(v))throw deny();
   return v;
 }
-function policy(env,peer){
+function policy(env,peer,probe=false){
   if(env.GOJUS_QUERY_OIDC_ENABLED!=='1'||env.VERCEL!=='1'||env.VERCEL_ENV!=='production'||
     env.GOJUS_TRANSPORT_FIXTURE_ENABLED!=='0'||env.GOJUS_PILOT_FIXTURE_ENABLED!=='0'||
     env.FLIP_BROWSER_QA_ENABLED!=='0'||env.GOJUS_LOGIN_TEST_ENABLED!=='0'||env.GOJUS_LOGIN_CONFIG_ENABLED!=='0')return null;
@@ -35,7 +35,13 @@ function policy(env,peer){
   const owner=env.GOJUS_QUERY_OIDC_TEAM_ID||'';
   const project=env[peer==='issuer'?'GOJUS_QUERY_OIDC_ISSUER_PROJECT_ID':'GOJUS_QUERY_OIDC_WORKER_PROJECT_ID']||'';
   const deployment=env[peer==='issuer'?'GOJUS_QUERY_OIDC_ISSUER_DEPLOYMENT_ID':'GOJUS_QUERY_OIDC_WORKER_DEPLOYMENT_ID']||'';
-  if(!ownerId.test(owner)||!projectId.test(project)||!deploymentId.test(deployment))return null;
+  if(!ownerId.test(owner)||!projectId.test(project))return null;
+  if(probe){
+    if(env.GOJUS_QUERY_OIDC_PROBE_ENABLED!=='1'||['GOJUS_QUERY_LOGIN_ADMISSION_ENABLED','GOJUS_QUERY_VAULT_TRANSPORT_ENABLED','GOJUS_QUERY_WORKER_IDENTITY_ENABLED','GOJUS_QUERY_ORCHESTRATION_ENABLED'].some(k=>env[k]!=='0'))return null;
+    // Vercel documents project_id, not deployment_id. This branch is for nonce-only probes.
+    return {name,owner,project,deployment:null};
+  }
+  if(!deploymentId.test(deployment))return null;
   return {name,owner,project,deployment};
 }
 async function readKeys(request){
@@ -52,9 +58,9 @@ async function readKeys(request){
 // Both sides must verify a peer token from a dedicated application header.
 // This verifies identity; the per-run signed challenge and durable consume prevent replay.
 // It does not authenticate a browser session or replace deployment protection.
-export async function verifyQueryPeerOidc({env,peer,token,request=fetch,clock=Date.now}){
+async function verifyPeer({env,peer,token,request=fetch,clock=Date.now},probe){
   try{
-    const p=policy(env,peer);
+    const p=policy(env,peer,probe);
     if(!p||typeof token!=='string'||token.length>8192||!jwt.test(token))return false;
     const [head,body,sig]=token.split('.');
     const h=parse(head,1024),c=parse(body,4096);
@@ -65,7 +71,7 @@ export async function verifyQueryPeerOidc({env,peer,token,request=fetch,clock=Da
       return Number.isSafeInteger(now)&&c.iss===issuer&&c.aud===audience&&
         c.sub==='owner:'+team+':project:'+p.name+':environment:production'&&
         c.owner===team&&c.owner_id===p.owner&&c.project===p.name&&c.project_id===p.project&&
-        c.deployment_id===p.deployment&&c.environment==='production'&&
+        (probe||c.deployment_id===p.deployment)&&c.environment==='production'&&
         [c.iat,c.nbf,c.exp].every(Number.isSafeInteger)&&c.iat>0&&c.iat<=now&&c.nbf<=now&&c.exp>now&&
         c.exp>c.iat&&c.exp>c.nbf&&c.exp-c.iat<=7200;
     };
@@ -84,6 +90,9 @@ export async function verifyQueryPeerOidc({env,peer,token,request=fetch,clock=Da
     return signature.length===Math.ceil(length/8)&&verify('RSA-SHA256',Buffer.from(head+'.'+body,'ascii'),key,signature)&&claimsValid();
   }catch{return false;}
 }
+export function verifyQueryPeerOidc(options){return verifyPeer(options,false);}
+// Deliberately separate, never call this from a credential transport route.
+export function verifyQueryProbeOidc(options){return verifyPeer(options,true);}
 // Send the runtime identity both for Vercel's deployment protection and application verification.
 // Do not copy cookies, arbitrary caller headers, or credentials.
 export function queryOidcHeaders(token){

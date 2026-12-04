@@ -90,6 +90,7 @@ GUARDED = {
     # GoJus synthetic machine callback: staging-only config, bearer, signed claim,
     # QA entitlement and persistent single-use consumption (tested below).
     "integrations/gojus/transport-fixture/consume/route.ts": "if(!validConsumeClaim(config,claim))return deny()",
+    "integrations/gojus/query-oidc-probe/consume/route.ts": "if(!await verifyQueryProbeOidc(",
     # PR01 Phase 1: always 404 when OFF; 503 when no M2M repository exists.
     "v1/status/route.ts": "apiV1Enabled(process.env)",
     # M2M route: bearer identity, tenant entitlement and distributed quota on every GET.
@@ -251,3 +252,11 @@ def test_gojus_transport_consume_authenticates_before_database_access():
     assert "env.GOJUS_LOGIN_TEST_ENABLED!=='0'" in policy
     assert "(!worker&&hostname!==host)" in policy
     assert "safeEqual(c.signature,hmac(config.key,'consume'" in policy
+
+def test_gojus_oidc_probe_has_separate_machine_guard_and_no_vault():
+    callback = (API / "integrations/gojus/query-oidc-probe/consume/route.ts").read_text(encoding="utf-8")
+    start = (API / "integrations/gojus/query-oidc-probe/route.ts").read_text(encoding="utf-8")
+    assert callback.index("if(!await verifyQueryProbeOidc(") < callback.index("const packet=await readProbeJson") < callback.index("await queryOidcProbeAllowed(") < callback.index("await consumeQueryProbe(")
+    assert start.index("await reserveQueryProbe(") < start.index("await queryProbeOutbound(") < start.index("await queryProbeConsumed(")
+    for source in (start, callback):
+        assert "openCredential" not in source and "issueReservedQueryEnvelope" not in source

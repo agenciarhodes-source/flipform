@@ -257,3 +257,25 @@ test('query admission validates live operator, separate grants, credential versi
     await Promise.all([a.$disconnect(),b.$disconnect()]);
   }
 });
+
+import {reserveQueryProbe,consumeQueryProbe,queryProbeConsumed,probeCooldownKey,probeTicketKey} from '../lib/gojus/query-oidc-probe-admission';
+test('OIDC probe uses independent durable one-use nonce and cooldown',{skip:process.env.CI!=='true'},async()=>{
+  disposableOnly();
+  const a=new PrismaClient(),b=new PrismaClient(),tenant=randomUUID(),now=Date.now()-100;
+  const packet={issuer:'flipform-fixture-agenciarhodes-2076s-projects.vercel.app',worker:'flip-browser-fixture-agenciarhodes-2076s-projects.vercel.app',runId:randomBytes(16).toString('hex'),issuedAtMs:now,expiresAtMs:now+20_000};
+  const other={...packet,runId:randomBytes(16).toString('hex')};
+  try{
+    assert.equal(await consumeQueryProbe(tenant,packet,a),false);
+    assert.equal(await reserveQueryProbe(tenant,packet,a),true);
+    assert.equal(await reserveQueryProbe(tenant,other,b),false);
+    assert.equal(await queryProbeConsumed(tenant,packet,b),false);
+    assert.equal(await consumeQueryProbe(tenant,other,b),false);
+    const attempts=await Promise.all([consumeQueryProbe(tenant,packet,a),consumeQueryProbe(tenant,packet,b)]);
+    assert.equal(attempts.filter(Boolean).length,1);
+    assert.equal(await queryProbeConsumed(tenant,packet,a),true);
+    assert.equal(await consumeQueryProbe(tenant,packet,b),false);
+  }finally{
+    await a.rateLimitBucket.deleteMany({where:{keyHash:{in:[probeCooldownKey(tenant),probeTicketKey(tenant,packet),probeTicketKey(tenant,other)]}}});
+    await Promise.all([a.$disconnect(),b.$disconnect()]);
+  }
+});
