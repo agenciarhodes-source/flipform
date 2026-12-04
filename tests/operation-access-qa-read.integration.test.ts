@@ -132,9 +132,9 @@ test('QA HTTP perimeter allows only exact synthetic GET endpoints',()=>{
 
 test('staging perimeter is tenant-bound, opt-in, deny by default and never enabled on production',async()=>{
   const {stagingOperationPerimeterEnabled,stagingOperationReadAllowed,stagingOperationApiPermitted,STAGING_OPERATION_READ}=await import('../lib/operation-access/staging-perimeter');
-  const tenant='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const tenant='77d013d1-d7f2-4ee8-b311-d6efed740002';
   const other='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
-  const env={VERCEL:'1',VERCEL_ENV:'production',VERCEL_URL:'flipform-staging-abc123-agenciarhodes-2076s-projects.vercel.app',
+  const env={CESSAO_DEDICATED_STAGING:'1',DATABASE_URL:'postgresql://dummy:dummy@ep-green-glitter-bct9khsa-pooler.c-16.us-east-1.aws.neon.tech/flipform_staging?sslmode=require',DIRECT_URL:'postgresql://dummy:dummy@ep-green-glitter-bct9khsa.c-16.us-east-1.aws.neon.tech/flipform_staging?sslmode=require',VERCEL:'1',VERCEL_ENV:'production',VERCEL_URL:'flipform-cessao-staging-abc123-agenciarhodes-2076s-projects.vercel.app',
     CESSAO_CONFIG_STAGING_TENANT_ID:tenant,CESSAO_CONFIG_STAGING_ENABLED:'1',CESSAO_OPERATION_PERIMETER_ENABLED:'1'};
   assert.equal(stagingOperationPerimeterEnabled(env,tenant),true);
   assert.equal(stagingOperationReadAllowed(env,tenant),false);
@@ -145,7 +145,7 @@ test('staging perimeter is tenant-bound, opt-in, deny by default and never enabl
   for(const path of ['/api/leads','/api/pipelines','/api/inbox/conversations','/api/dashboard','/api/integrations/cessao-credit/config',STAGING_OPERATION_READ+'/',STAGING_OPERATION_READ+'/extra'])assert.equal(stagingOperationApiPermitted(readEnv,tenant,'GET',path),false);
   assert.equal(stagingOperationApiPermitted(readEnv,other,'POST','/api/leads'),false);
   assert.equal(stagingOperationReadAllowed(readEnv,other),false);
-  for(const invalid of [{...readEnv,VERCEL_URL:'flipform-production-abc123-agenciarhodes-2076s-projects.vercel.app'},{...readEnv,VERCEL_URL:'flipform-staging-abc123-agenciarhodes-2076s-projects.vercel.app.attacker.invalid'},{...readEnv,VERCEL_ENV:'preview'},{...readEnv,VERCEL:'0'},{...readEnv,CESSAO_CONFIG_STAGING_ENABLED:'0'},{...readEnv,CESSAO_OPERATION_PERIMETER_ENABLED:'0'}]){
+  for(const invalid of [{...readEnv,VERCEL_URL:'flipform-production-abc123-agenciarhodes-2076s-projects.vercel.app'},{...readEnv,VERCEL_URL:'flipform-cessao-staging-abc123-agenciarhodes-2076s-projects.vercel.app.attacker.invalid'},{...readEnv,VERCEL_ENV:'preview'},{...readEnv,VERCEL:'0'},{...readEnv,CESSAO_CONFIG_STAGING_ENABLED:'0'},{...readEnv,CESSAO_OPERATION_PERIMETER_ENABLED:'0'}]){
     assert.equal(stagingOperationPerimeterEnabled(invalid,tenant),false);
     assert.equal(stagingOperationReadAllowed(invalid,tenant),false);
     const deploymentQuarantined=invalid.VERCEL==='1'&&invalid.VERCEL_ENV==='production'&&invalid.VERCEL_URL===readEnv.VERCEL_URL;
@@ -155,8 +155,8 @@ test('staging perimeter is tenant-bound, opt-in, deny by default and never enabl
 
 test('staging HTTP quarantine blocks public, M2M, webhook, cron and SSR entry points before auth',async()=>{
   const {stagingHttpQuarantineEnabled,stagingHttpRequestPermitted,stagingOperationReadAllowed,stagingOperationApiPermitted,STAGING_OPERATION_READ}=await import('../lib/operation-access/staging-perimeter');
-  const tenant='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',other='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
-  const env={VERCEL:'1',VERCEL_ENV:'production',VERCEL_URL:'flipform-staging-abc123-agenciarhodes-2076s-projects.vercel.app',
+  const tenant='77d013d1-d7f2-4ee8-b311-d6efed740002',other='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const env={CESSAO_DEDICATED_STAGING:'1',DATABASE_URL:'postgresql://dummy:dummy@ep-green-glitter-bct9khsa-pooler.c-16.us-east-1.aws.neon.tech/flipform_staging?sslmode=require',DIRECT_URL:'postgresql://dummy:dummy@ep-green-glitter-bct9khsa.c-16.us-east-1.aws.neon.tech/flipform_staging?sslmode=require',VERCEL:'1',VERCEL_ENV:'production',VERCEL_URL:'flipform-cessao-staging-abc123-agenciarhodes-2076s-projects.vercel.app',
     CESSAO_CONFIG_STAGING_TENANT_ID:tenant,CESSAO_CONFIG_STAGING_ENABLED:'1',CESSAO_OPERATION_PERIMETER_ENABLED:'1',CESSAO_OPERATION_READ_ENABLED:'1',CESSAO_STAGING_HTTP_QUARANTINE:'1'};
   assert.equal(stagingHttpQuarantineEnabled(env),true);
   assert.equal(stagingHttpRequestPermitted(env,'GET',STAGING_OPERATION_READ),true);
@@ -184,8 +184,8 @@ test('staging HTTP quarantine blocks public, M2M, webhook, cron and SSR entry po
 test('actual middleware rejects alternate HTTP routes in staging quarantine',async()=>{
   const {NextRequest}=await import('next/server');
   const {middleware}=await import('../middleware');
-  const env={VERCEL:'1',VERCEL_ENV:'production',VERCEL_URL:'flipform-staging-abc123-agenciarhodes-2076s-projects.vercel.app',
-    CESSAO_CONFIG_STAGING_TENANT_ID:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',CESSAO_CONFIG_STAGING_ENABLED:'1',CESSAO_OPERATION_PERIMETER_ENABLED:'1',CESSAO_OPERATION_READ_ENABLED:'1',CESSAO_STAGING_HTTP_QUARANTINE:'1'};
+  const env={CESSAO_DEDICATED_STAGING:'1',DATABASE_URL:'postgresql://dummy:dummy@ep-green-glitter-bct9khsa-pooler.c-16.us-east-1.aws.neon.tech/flipform_staging?sslmode=require',DIRECT_URL:'postgresql://dummy:dummy@ep-green-glitter-bct9khsa.c-16.us-east-1.aws.neon.tech/flipform_staging?sslmode=require',VERCEL:'1',VERCEL_ENV:'production',VERCEL_URL:'flipform-cessao-staging-abc123-agenciarhodes-2076s-projects.vercel.app',
+    CESSAO_CONFIG_STAGING_TENANT_ID:'77d013d1-d7f2-4ee8-b311-d6efed740002',CESSAO_CONFIG_STAGING_ENABLED:'1',CESSAO_OPERATION_PERIMETER_ENABLED:'1',CESSAO_OPERATION_READ_ENABLED:'1',CESSAO_STAGING_HTTP_QUARANTINE:'1'};
   const previous=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));
   try{
     Object.assign(process.env,env);
