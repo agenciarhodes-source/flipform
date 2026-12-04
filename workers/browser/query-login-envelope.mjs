@@ -41,6 +41,15 @@ function derive(privateKey,publicKey,associated){
 function signedBytes(associated,p){
   return Buffer.from(JSON.stringify([DOMAIN,associated.toString('base64url'),p.iv,p.tag,p.ciphertext]));
 }
+// Shared fingerprint algorithm for issuer and receiver. It does not itself authorize a packet.
+export function queryEnvelopeBinding(packet,now=Date.now()){
+  if(!ownKeys(packet,'ciphertext,iv,recipientPublicKey,scope,senderPublicKey,signature,tag'))throw deny();
+  xpub(packet.recipientPublicKey);xpub(packet.senderPublicKey);
+  const associated=aad(packet.scope,packet.recipientPublicKey,packet.senderPublicKey,now);
+  b64(packet.iv,12,12);b64(packet.tag,16,16);b64(packet.ciphertext,1,8192);
+  const signature=b64(packet.signature,64,64);
+  return Object.freeze({scope:Object.freeze({...packet.scope}),recipientFingerprint:digest(Buffer.from(packet.recipientPublicKey,'base64url')),packetFingerprint:digest(Buffer.concat([signedBytes(associated,packet),signature]))});
+}
 // The exact fixed destination is not accepted from the browser or an arbitrary URL parameter.
 function validLogin(v){
   return ownKeys(v,'email,password')&&typeof v.email==='string'&&v.email.length<=254&&/^\S+@[^\s@]+\.[^\s@]+$/.test(v.email)&&
@@ -88,7 +97,7 @@ export function createQueryRecipient({scope,verificationKey,clock=Date.now}){
       if(!verify(null,signed,verificationKey,signature))throw deny();
       // Burn this key even if the durable consume fails or the downstream handler throws.
       attempted=true;ownedKey=privateKey;privateKey=undefined;
-      const binding=Object.freeze({scope:expected,recipientFingerprint:digest(Buffer.from(recipientPublicKey,'base64url')),packetFingerprint:digest(Buffer.concat([signed,signature]))});
+      const binding=queryEnvelopeBinding(packet,now);
       if(await consume(binding)!==true)throw deny();
       context(expected,clock()); // authorization delay must not extend ticket expiry
       key=derive(ownedKey,sender,associated);

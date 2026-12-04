@@ -1,5 +1,9 @@
 import 'server-only';
-import {createHash} from 'node:crypto';
+import {createHash,createPrivateKey} from 'node:crypto';
+import {currentVaultKey,openCredential} from '@/lib/universal-connectors/vault';
+import {GOJUS_LOGIN_URL,queryVaultBinding} from './personal-account-rules';
+import {validatedLogin} from './login-rules';
+import {sealQueryEnvelope,queryEnvelopeBinding} from '@/workers/browser/query-login-envelope.mjs';
 import {Prisma,type PrismaClient} from '@prisma/client';
 import {prisma} from '@/lib/prisma';
 import {personalProductionConfig} from './personal-account-rules';
@@ -30,14 +34,17 @@ export function queryAdmissionBindingKey(b:QueryBinding,p:QueryOperatorProof,epo
 function allowedConfig(env:Env,s:QueryScope){
   return env.GOJUS_QUERY_LOGIN_ADMISSION_ENABLED==='1'&&env.GOJUS_TRANSPORT_FIXTURE_ENABLED==='0'&&personalProductionConfig(env,s.tenantId);
 }
-function valid(b:QueryBinding,p:QueryOperatorProof,now:number){
-  const s=b?.scope;
-  return keys(b,'packetFingerprint,recipientFingerprint,scope')&&keys(s,'actorId,credentialId,credentialVersion,expiresAtMs,issuedAtMs,operation,runId,tenantId')&&
+function validScope(s:QueryScope,p:QueryOperatorProof,now:number){
+  return keys(s,'actorId,credentialId,credentialVersion,expiresAtMs,issuedAtMs,operation,runId,tenantId')&&
     keys(p,'mfaVerifiedAt,sessionVersion')&&s.operation==='ai_query_login'&&
     [s.tenantId,s.actorId,s.credentialId].every(v=>typeof v==='string'&&id.test(v))&&typeof s.runId==='string'&&hex32.test(s.runId)&&
-    [s.credentialVersion,b.recipientFingerprint,b.packetFingerprint].every(v=>typeof v==='string'&&hex64.test(v))&&
+    typeof s.credentialVersion==='string'&&hex64.test(s.credentialVersion)&&
     Number.isSafeInteger(s.issuedAtMs)&&Number.isSafeInteger(s.expiresAtMs)&&s.issuedAtMs>0&&s.issuedAtMs<=now&&s.expiresAtMs>now&&s.expiresAtMs-s.issuedAtMs===ttl&&
     Number.isSafeInteger(p.sessionVersion)&&p.sessionVersion>=0&&Number.isSafeInteger(p.mfaVerifiedAt)&&p.mfaVerifiedAt>0&&p.mfaVerifiedAt<=Math.floor(now/1000)&&Math.floor(now/1000)-p.mfaVerifiedAt<mfaAge;
+}
+function valid(b:QueryBinding,p:QueryOperatorProof,now:number){
+  return keys(b,'packetFingerprint,recipientFingerprint,scope')&&
+    [b.recipientFingerprint,b.packetFingerprint].every(v=>typeof v==='string'&&hex64.test(v))&&validScope(b.scope,p,now);
 }
 async function dbNow(tx:Tx){
   const rows=await tx.$queryRaw<Array<{now:Date}>>`SELECT clock_timestamp() AS now`;
@@ -46,9 +53,8 @@ async function dbNow(tx:Tx){
 }
 // Locks the tenant (also used by vault mutations) and current authorization rows.
 // Callers must supply trusted, server-derived bindings only, never data directly from a browser/AI.
-async function authorize(tx:Tx,b:QueryBinding,p:QueryOperatorProof,env:Env){
-  const s=b.scope;
-  if(!valid(b,p,(await dbNow(tx)).getTime())||!allowedConfig(env,s))throw deny();
+async function authorize(tx:Tx,s:QueryScope,p:QueryOperatorProof,env:Env){
+  if(!validScope(s,p,(await dbNow(tx)).getTime())||!allowedConfig(env,s))throw deny();
   const tenants=await tx.$queryRaw<Array<{id:string}>>`SELECT id FROM tenants WHERE id=${s.tenantId} AND status='active' FOR UPDATE`;
   if(tenants.length!==1)throw deny();
   const gates=await tx.$queryRaw<Array<{count:number;reset_at:Date;updated_at:Date}>>`
@@ -79,25 +85,29 @@ async function authorize(tx:Tx,b:QueryBinding,p:QueryOperatorProof,env:Env){
     SELECT key_id,ciphertext FROM universal_connection_credentials WHERE tenant_id=${s.tenantId} AND connection_id=${s.credentialId} FOR SHARE`;
   if(credentials.length!==1||queryCredentialVersion({keyId:credentials[0]!.key_id,ciphertext:credentials[0]!.ciphertext})!==s.credentialVersion)throw deny();
   const final=await dbNow(tx);
-  if(!valid(b,p,final.getTime())||gate.reset_at.getTime()<=final.getTime())throw deny();
-  return {now:final,epoch:hash(['epoch',gate.updated_at.toISOString(),gate.reset_at.toISOString()])};
+  if(!validScope(s,p,final.getTime())||gate.reset_at.getTime()<=final.getTime())throw deny();
+  return {now:final,epoch:hash(['epoch',gate.updated_at.toISOString(),gate.reset_at.toISOString()]),credential:{keyId:credentials[0]!.key_id,ciphertext:credentials[0]!.ciphertext}};
 }
 
-// Offline integration component: there is no API, worker transport, arming function or vault open.
+async function reserveAuthorized(tx:Tx,b:QueryBinding,p:QueryOperatorProof,now:Date,epoch:string){
+  const expiry=new Date(b.scope.expiresAtMs);
+  const result=await tx.$queryRaw<Array<{key_hash:string}>>`
+    INSERT INTO rate_limit_buckets(key_hash,count,reset_at,updated_at)
+    VALUES(${queryAdmissionRunKey(b.scope)},0,${expiry},${now}),
+      (${queryAdmissionBindingKey(b,p,epoch)},0,${expiry},${now})
+    ON CONFLICT(key_hash) DO NOTHING RETURNING key_hash`;
+  if(result.length!==2)throw deny();
+  await tx.universalConnectionAudit.create({data:{tenantId:b.scope.tenantId,connectionId:b.scope.credentialId,actorUserId:b.scope.actorId,action:'gojus.query_admission.reserved'}});
+  if(!valid(b,p,(await dbNow(tx)).getTime()))throw deny();
+}
+// Offline integration component: there is no API, worker transport or arming function.
 // The caller must have independently authenticated the worker/issuer before invoking either method.
 export async function reserveQueryAdmission(b:QueryBinding,p:QueryOperatorProof,db:Db=prisma,env:Env=process.env):Promise<boolean>{
   try{
     await db.$transaction(async tx=>{
-      const {now,epoch}=await authorize(tx,b,p,env);
-      const expiry=new Date(b.scope.expiresAtMs);
-      const result=await tx.$queryRaw<Array<{key_hash:string}>>`
-        INSERT INTO rate_limit_buckets(key_hash,count,reset_at,updated_at)
-        VALUES(${queryAdmissionRunKey(b.scope)},0,${expiry},${now}),
-          (${queryAdmissionBindingKey(b,p,epoch)},0,${expiry},${now})
-        ON CONFLICT(key_hash) DO NOTHING RETURNING key_hash`;
-      if(result.length!==2)throw deny();
-      await tx.universalConnectionAudit.create({data:{tenantId:b.scope.tenantId,connectionId:b.scope.credentialId,actorUserId:b.scope.actorId,action:'gojus.query_admission.reserved'}});
       if(!valid(b,p,(await dbNow(tx)).getTime()))throw deny();
+      const {now,epoch}=await authorize(tx,b.scope,p,env);
+      await reserveAuthorized(tx,b,p,now,epoch);
     },opts);
     return true;
   }catch{return false;}
@@ -105,7 +115,8 @@ export async function reserveQueryAdmission(b:QueryBinding,p:QueryOperatorProof,
 export async function consumeQueryAdmission(b:QueryBinding,p:QueryOperatorProof,db:Db=prisma,env:Env=process.env):Promise<boolean>{
   try{
     await db.$transaction(async tx=>{
-      const {epoch}=await authorize(tx,b,p,env);
+      if(!valid(b,p,(await dbNow(tx)).getTime()))throw deny();
+      const {epoch}=await authorize(tx,b.scope,p,env);
       const run=queryAdmissionRunKey(b.scope),binding=queryAdmissionBindingKey(b,p,epoch);
       const result=await tx.$queryRaw<Array<{key_hash:string}>>`
         UPDATE rate_limit_buckets SET count=1,updated_at=clock_timestamp()
@@ -117,4 +128,40 @@ export async function consumeQueryAdmission(b:QueryBinding,p:QueryOperatorProof,
     },opts);
     return true;
   }catch{return false;}
+}
+
+
+// Internal issuer only. The future orchestrator must authenticate and bind recipient registration,
+// establish scope/proof from the verified server session, and enforce billing and cost policy.
+// No public route, worker network call, or automatic credential retrieval is introduced here.
+export async function issueReservedQueryEnvelope(scope:QueryScope,proof:QueryOperatorProof,recipientPublicKey:string,db:Db=prisma,env:Env=process.env){
+  try{
+    if(env.GOJUS_QUERY_VAULT_TRANSPORT_ENABLED!=='1'||!allowedConfig(env,scope))return null;
+    // Snapshot primitive-only trusted inputs before the asynchronous transaction.
+    const s={...scope},p={...proof};
+    if(!validScope(s,p,Date.now())||typeof recipientPublicKey!=='string'||recipientPublicKey.length!==59)return null;
+    const raw=env.GOJUS_QUERY_ISSUER_SIGNING_KEY||'';
+    if(!/^[A-Za-z0-9_-]{64}$/.test(raw))return null;
+    const der=Buffer.from(raw,'base64url');
+    try{
+      if(der.length!==48||der.toString('base64url')!==raw)return null;
+      const signer=createPrivateKey({key:der,format:'der',type:'pkcs8'});
+      if(signer.asymmetricKeyType!=='ed25519')return null;
+      return await db.$transaction(async tx=>{
+        const {now,epoch,credential}=await authorize(tx,s,p,env);
+        // Authorize and lock the exact query slot before decrypting. No per-member slot fallback.
+        const vaultKey=currentVaultKey({UNIVERSAL_CONNECT_VAULT_KEY:env.GOJUS_PRODUCTION_VAULT_KEY,UNIVERSAL_CONNECT_VAULT_KEY_ID:env.GOJUS_PRODUCTION_VAULT_KEY_ID});
+        try{
+          const value:unknown=JSON.parse(openCredential(credential,queryVaultBinding(s.tenantId,s.credentialId),vaultKey));
+          if(!keys(value,'email,password,url'))throw deny();
+          const login=validatedLogin(value,GOJUS_LOGIN_URL);
+          if(!login)throw deny();
+          const packet=sealQueryEnvelope({scope:s,recipientPublicKey,signingKey:signer,login:{email:login.email,password:login.password},now:now.getTime()});
+          const binding=queryEnvelopeBinding(packet,now.getTime()) as QueryBinding;
+          await reserveAuthorized(tx,binding,p,now,epoch);
+          return packet;
+        }finally{vaultKey.bytes.fill(0);}
+      },opts);
+    }finally{der.fill(0);}
+  }catch{return null;}
 }
