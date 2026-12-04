@@ -115,12 +115,39 @@ OPERATION_MODELS["CessaoBindingDraft"] = """model CessaoBindingDraft {
 
   @@map("cessao_binding_drafts")
 }"""
+OPERATION_MODELS["CessaoSheetSync"] = """model CessaoSheetSync {
+  tenantId String @map("tenant_id")
+  connectionId String @map("connection_id")
+  externalSheetId String @map("external_sheet_id")
+  checkpoint String?
+  generation Int @default(0)
+  updatedAt DateTime @updatedAt @map("updated_at")
+  connection UniversalConnection @relation(fields: [tenantId, connectionId], references: [tenantId, id], onDelete: Restrict)
+  cases CessaoCaseSnapshot[]
+
+  @@id([tenantId, connectionId, externalSheetId])
+  @@map("cessao_sheet_sync")
+}"""
+OPERATION_MODELS["CessaoCaseSnapshot"] = """model CessaoCaseSnapshot {
+  tenantId String @map("tenant_id")
+  connectionId String @map("connection_id")
+  externalSheetId String @map("external_sheet_id")
+  externalCaseId String @map("external_case_id")
+  revision BigInt
+  sourceUpdatedAt String @map("source_updated_at")
+  snapshot Json
+  updatedAt DateTime @updatedAt @map("updated_at")
+  sheet CessaoSheetSync @relation(fields: [tenantId, connectionId, externalSheetId], references: [tenantId, connectionId, externalSheetId], onDelete: Restrict)
+
+  @@id([tenantId, connectionId, externalSheetId, externalCaseId])
+  @@map("cessao_case_snapshots")
+}"""
 OPERATION_ADDITIONS = {
     "Tenant": {"operationAccessConfig OperationAccessConfig?"},
     "TenantUser": {"operationRestriction OperationMemberRestriction?", "@@unique([tenantId, id])", "cessaoBindingDrafts CessaoBindingDraft[]"},
     "Pipeline": {"reservedOperation ReservedOperation?", "@@unique([tenantId, id])"},
     "TenantWhatsAppConnection": {"reservedOperation ReservedOperation?", "@@unique([tenantId, id])", "cessaoBindingDrafts CessaoBindingDraft[]"},
-    "UniversalConnection": {"cessaoBindingDrafts CessaoBindingDraft[]"},
+    "UniversalConnection": {"cessaoBindingDrafts CessaoBindingDraft[]", "cessaoSheetSync CessaoSheetSync[]"},
 }
 CURRENT_MODEL_COUNT = len(OPERATION_MODELS) + 111 + len(UNIVERSAL_MODELS) + len(POST_VOICE_MODELS) + len(SYNC_MODELS) + len(ADS_MODELS) + len(CATALOG_MODELS)
 PROFILE_INVERSE = {"lines FlipVoiceLine[]"}
