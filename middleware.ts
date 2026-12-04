@@ -1,3 +1,4 @@
+import { stagingHttpRequestPermitted } from '@/lib/operation-access/staging-perimeter';
 import { operationQaRequestPermitted } from '@/lib/operation-access/qa-read-policy';
 import { NextResponse, NextRequest } from 'next/server';
 import { jwtVerify } from 'jose';
@@ -31,6 +32,9 @@ async function verifyJWT(token: string): Promise<any | null> {
 
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
+  if (!stagingHttpRequestPermitted(process.env, req.method, pathname)) {
+    return NextResponse.json({error:'Ambiente em homologação isolada.',code:'OPERATION_HTTP_QUARANTINE'}, {status:403,headers:{'Cache-Control':'no-store'}});
+  }
   if (!operationQaRequestPermitted(process.env, req.nextUrl.hostname, req.method, pathname)) {
     return NextResponse.json({ error: 'Rota indisponível na homologação isolada.' }, { status: 403, headers: { 'Cache-Control': 'no-store' } });
   }

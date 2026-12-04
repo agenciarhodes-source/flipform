@@ -139,15 +139,68 @@ test('staging perimeter is tenant-bound, opt-in, deny by default and never enabl
   assert.equal(stagingOperationPerimeterEnabled(env,tenant),true);
   assert.equal(stagingOperationReadAllowed(env,tenant),false);
   assert.equal(stagingOperationApiPermitted(env,tenant,'GET',STAGING_OPERATION_READ),false);
-  const readEnv={...env,CESSAO_OPERATION_READ_ENABLED:'1'};
+  const readEnv={...env,CESSAO_OPERATION_READ_ENABLED:'1',CESSAO_STAGING_HTTP_QUARANTINE:'1'};
   assert.equal(stagingOperationApiPermitted(readEnv,tenant,'GET',STAGING_OPERATION_READ),true);
   for(const method of ['POST','PUT','PATCH','DELETE','HEAD','OPTIONS'])assert.equal(stagingOperationApiPermitted(readEnv,tenant,method,STAGING_OPERATION_READ),false);
   for(const path of ['/api/leads','/api/pipelines','/api/inbox/conversations','/api/dashboard','/api/integrations/cessao-credit/config',STAGING_OPERATION_READ+'/',STAGING_OPERATION_READ+'/extra'])assert.equal(stagingOperationApiPermitted(readEnv,tenant,'GET',path),false);
-  assert.equal(stagingOperationApiPermitted(readEnv,other,'POST','/api/leads'),true);
+  assert.equal(stagingOperationApiPermitted(readEnv,other,'POST','/api/leads'),false);
   assert.equal(stagingOperationReadAllowed(readEnv,other),false);
   for(const invalid of [{...readEnv,VERCEL_URL:'flipform-production-abc123-agenciarhodes-2076s-projects.vercel.app'},{...readEnv,VERCEL_URL:'flipform-staging-abc123-agenciarhodes-2076s-projects.vercel.app.attacker.invalid'},{...readEnv,VERCEL_ENV:'preview'},{...readEnv,VERCEL:'0'},{...readEnv,CESSAO_CONFIG_STAGING_ENABLED:'0'},{...readEnv,CESSAO_OPERATION_PERIMETER_ENABLED:'0'}]){
     assert.equal(stagingOperationPerimeterEnabled(invalid,tenant),false);
     assert.equal(stagingOperationReadAllowed(invalid,tenant),false);
-    assert.equal(stagingOperationApiPermitted(invalid,tenant,'POST','/api/leads'),true);
+    const deploymentQuarantined=invalid.VERCEL==='1'&&invalid.VERCEL_ENV==='production'&&invalid.VERCEL_URL===readEnv.VERCEL_URL;
+    assert.equal(stagingOperationApiPermitted(invalid,tenant,'POST','/api/leads'),!deploymentQuarantined);
+  }
+});
+
+test('staging HTTP quarantine blocks public, M2M, webhook, cron and SSR entry points before auth',async()=>{
+  const {stagingHttpQuarantineEnabled,stagingHttpRequestPermitted,stagingOperationReadAllowed,stagingOperationApiPermitted,STAGING_OPERATION_READ}=await import('../lib/operation-access/staging-perimeter');
+  const tenant='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',other='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const env={VERCEL:'1',VERCEL_ENV:'production',VERCEL_URL:'flipform-staging-abc123-agenciarhodes-2076s-projects.vercel.app',
+    CESSAO_CONFIG_STAGING_TENANT_ID:tenant,CESSAO_CONFIG_STAGING_ENABLED:'1',CESSAO_OPERATION_PERIMETER_ENABLED:'1',CESSAO_OPERATION_READ_ENABLED:'1',CESSAO_STAGING_HTTP_QUARANTINE:'1'};
+  assert.equal(stagingHttpQuarantineEnabled(env),true);
+  assert.equal(stagingHttpRequestPermitted(env,'GET',STAGING_OPERATION_READ),true);
+  assert.equal(stagingOperationApiPermitted(env,other,'GET',STAGING_OPERATION_READ),false);
+  for(const path of ['/','/dashboard','/login','/api/auth/login','/api/v1/leads','/api/webhooks/whatsapp','/api/cron','/api/internal/jobs','/api/operation-access/qa/read',STAGING_OPERATION_READ+'/',STAGING_OPERATION_READ+'/extra']){
+    for(const method of ['GET','POST','PUT','PATCH','DELETE'])assert.equal(stagingHttpRequestPermitted(env,method,path),false);
+  }
+  for(const method of ['HEAD','OPTIONS','POST','PUT','PATCH','DELETE'])assert.equal(stagingHttpRequestPermitted(env,method,STAGING_OPERATION_READ),false);
+  for(const invalid of [{...env,CESSAO_CONFIG_STAGING_TENANT_ID:''},{...env,CESSAO_CONFIG_STAGING_ENABLED:'0'},{...env,CESSAO_OPERATION_PERIMETER_ENABLED:'0'},{...env,CESSAO_OPERATION_READ_ENABLED:'0'}]){
+    assert.equal(stagingHttpQuarantineEnabled(invalid),true);
+    assert.equal(stagingHttpRequestPermitted(invalid,'GET',STAGING_OPERATION_READ),false);
+    assert.equal(stagingHttpRequestPermitted(invalid,'POST','/api/webhooks/whatsapp'),false);
+    assert.equal(stagingOperationApiPermitted(invalid,other,'GET',STAGING_OPERATION_READ),false);
+  }
+  const noQuarantine={...env,CESSAO_STAGING_HTTP_QUARANTINE:'0'};
+  assert.equal(stagingOperationReadAllowed(noQuarantine,tenant),false);
+  assert.equal(stagingOperationApiPermitted(noQuarantine,tenant,'GET',STAGING_OPERATION_READ),false);
+  assert.equal(stagingHttpRequestPermitted(noQuarantine,'POST','/api/webhooks/whatsapp'),true);
+  const production={...env,VERCEL_URL:'flipform-production-abc123-agenciarhodes-2076s-projects.vercel.app'};
+  assert.equal(stagingHttpQuarantineEnabled(production),false);
+  assert.equal(stagingHttpRequestPermitted(production,'POST','/api/webhooks/whatsapp'),true);
+  assert.equal(stagingOperationReadAllowed(production,tenant),false);
+});
+
+test('actual middleware rejects alternate HTTP routes in staging quarantine',async()=>{
+  const {NextRequest}=await import('next/server');
+  const {middleware}=await import('../middleware');
+  const env={VERCEL:'1',VERCEL_ENV:'production',VERCEL_URL:'flipform-staging-abc123-agenciarhodes-2076s-projects.vercel.app',
+    CESSAO_CONFIG_STAGING_TENANT_ID:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',CESSAO_CONFIG_STAGING_ENABLED:'1',CESSAO_OPERATION_PERIMETER_ENABLED:'1',CESSAO_OPERATION_READ_ENABLED:'1',CESSAO_STAGING_HTTP_QUARANTINE:'1'};
+  const previous=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));
+  try{
+    Object.assign(process.env,env);
+    for(const [path,method] of [['/api/webhooks/whatsapp','POST'],['/api/v1/leads','GET'],['/api/cron','GET'],['/dashboard','GET'],['/api/operation-access/staging/read','POST']]){
+      const response=await middleware(new NextRequest('https://'+env.VERCEL_URL+path,{method}));
+      assert.equal(response.status,403);
+      assert.equal(response.headers.get('cache-control'),'no-store');
+      assert.equal((await response.json()).code,'OPERATION_HTTP_QUARANTINE');
+    }
+    const allowed=await middleware(new NextRequest('https://'+env.VERCEL_URL+'/api/operation-access/staging/read?resource=pipelines'));
+    assert.equal(allowed.headers.get('x-middleware-next'),'1');
+    process.env.CESSAO_CONFIG_STAGING_TENANT_ID='';
+    const denied=await middleware(new NextRequest('https://'+env.VERCEL_URL+'/api/operation-access/staging/read'));
+    assert.equal(denied.status,403);
+  }finally{
+    for(const [key,value] of Object.entries(previous)){if(value===undefined)delete process.env[key];else process.env[key]=value;}
   }
 });
