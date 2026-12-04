@@ -31,7 +31,7 @@ export function parseOperationReadQuery(params: URLSearchParams): ReadQuery | nu
 export function operationQaApiPermitted(env:Env,hostname:string,method:string,path:string):boolean {
   if(env.CI!=='true'||env.CC02_OPERATION_QA_ENABLED!=='1'||env.VERCEL==='1'||env.VERCEL_ENV)return true;
   if(!operationQaAllowed(env,hostname)||method!=='GET')return false;
-  return ['/api/pipelines','/api/leads','/api/inbox/conversations','/api/operation-access/qa/read','/api/operation-access/qa/metrics'].includes(path) ||
+  return ['/api/pipelines','/api/leads','/api/inbox/conversations','/api/operation-access/qa/read','/api/operation-access/qa/metrics','/api/operation-access/qa/negotiation'].includes(path) ||
     /^\/api\/(?:pipelines|leads)\/[A-Za-z0-9_-]{1,200}$/.test(path);
 }
 
@@ -42,5 +42,5 @@ export function operationQaRequestPermitted(env:Env,hostname:string,method:strin
   // Fixtures must provision authenticated sessions out of band on the disposable runner.
   if(!operationQaAllowed(env,hostname))return false;
   // Exact paths only: a dynamic legacy route pattern can also match an unreviewed static route.
-  return method==='GET' && ['/api/operation-access/qa/read','/api/operation-access/qa/metrics'].includes(path);
+  return method==='GET' && ['/api/operation-access/qa/read','/api/operation-access/qa/metrics','/api/operation-access/qa/negotiation'].includes(path);
 }

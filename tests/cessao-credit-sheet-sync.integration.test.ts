@@ -6,6 +6,9 @@ import { isDisposableOperationDb } from '../lib/operation-access/qa-read-policy'
 import { CESSAO_PROVIDER, CESSAO_AUTH } from '../lib/cessao-credit/config-policy';
 import { createPartnerReadClient } from '../lib/cessao-credit/partner-read-client';
 import { syncSyntheticSheet } from '../lib/cessao-credit/synthetic-sheet-sync';
+import { readNegotiationSheet } from '../lib/cessao-credit/negotiation-read';
+import { negotiationSnapshot, parseNegotiationLeadId } from '../lib/cessao-credit/negotiation-projection';
+import { operationQaApiPermitted, operationQaRequestPermitted } from '../lib/operation-access/qa-read-policy';
 import { classifySyntheticCase, materializeSyntheticCases } from '../lib/cessao-credit/synthetic-case-materialization';
 import { CESSAO_STAGES, CESSAO_PIPELINE_NAME } from '../lib/cessao-credit/binding-policy';
 
@@ -83,6 +86,7 @@ test('case materialization creates one independent lead and preserves local work
   if(!isDisposableOperationDb(process.env.DATABASE_URL)||!isDisposableOperationDb(process.env.DIRECT_URL))throw Error('Local DB required');
   const db=new PrismaClient();
   let tenantId:string|undefined,userId:string|undefined;
+  const extraUsers:string[]=[];
   const suffix=randomUUID();
   try{
     const t=await db.tenant.create({data:{name:'Synthetic materialization',slug:'cc03-qa-materialize-'+suffix}});
@@ -90,6 +94,13 @@ test('case materialization creates one independent lead and preserves local work
     const u=await db.user.create({data:{name:'Synthetic agent',email:'materialize-'+suffix+'@example.invalid',passwordHash:'synthetic-unusable'}});
     userId=u.id;
     const member=await db.tenantUser.create({data:{tenantId:t.id,userId:u.id,role:'agent'}});
+    const owner=await db.user.create({data:{name:'Synthetic owner',email:'owner-'+suffix+'@example.invalid',passwordHash:'synthetic-unusable'}});
+    extraUsers.push(owner.id);
+    const other=await db.user.create({data:{name:'Synthetic sales agent',email:'sales-'+suffix+'@example.invalid',passwordHash:'synthetic-unusable'}});
+    extraUsers.push(other.id);
+    await db.tenantUser.create({data:{tenantId:t.id,userId:owner.id,role:'owner'}});
+    await db.tenantUser.create({data:{tenantId:t.id,userId:other.id,role:'agent'}});
+
     const connection=await db.universalConnection.create({data:{tenantId:t.id,providerId:CESSAO_PROVIDER,authMethod:CESSAO_AUTH,enabled:false}});
     const sales=await db.pipeline.create({data:{tenantId:t.id,name:'Sales',isDefault:true,stages:{create:{name:'New',orderIndex:0}}},include:{stages:true}});
     const commercial=await db.lead.create({data:{tenantId:t.id,pipelineId:sales.id,stageId:sales.stages[0]!.id,name:'Existing sales lead',phone:'000000000'}});
@@ -114,6 +125,25 @@ test('case materialization creates one independent lead and preserves local work
     assert.equal(link.lead.status,'open');
     assert.equal(link.lead.saleValueCents,null);
     assert.equal(link.lead.phone,null);
+    const identity={tenantId:t.id,userId:u.id,role:'agent'};
+    const read=(actor:typeof identity,id:string)=>db.$transaction(tx=>readNegotiationSheet(tx,actor,id));
+    const sheet=await read(identity,link.leadId);
+    assert.equal(sheet?.financial.baseCents,345000);
+    assert.deepEqual(sheet?.financial.offersCents,[241500]);
+    assert.equal(sheet?.financial.selectedOffer,null);
+    assert.equal(sheet?.contractSignature,'unverified');
+    assert.equal(sheet?.recognizedRevenueCents,null);
+    assert.equal(sheet?.selectedAmountCents,null);
+    assert.equal(sheet?.sourceRevision,'1');
+    assert.equal(sheet?.stageName,'Novo lead');
+    assert.deepEqual(await read({...identity,userId:owner.id,role:'owner'},link.leadId),sheet);
+    assert.equal(await read({...identity,userId:other.id},link.leadId),null);
+    assert.equal(await read({...identity,role:'owner'},link.leadId),null);
+    assert.equal(await read({...identity,tenantId:'other-tenant'},link.leadId),null);
+    assert.equal(await read(identity,commercial.id),null);
+    assert.equal(await read({...identity,userId:owner.id,role:'owner'},commercial.id),null);
+    assert.equal(await read(identity,'not-found'),null);
+
     const next=pipeline.stages.find(s=>s.orderIndex===1)!;
     await db.lead.update({where:{id:link.leadId},data:{stageId:next.id,name:'Local work preserved'}});
     await syncSyntheticSheet(db,key,client([{...fresh,revision:2,updated_at:time2,offer_accepted:true}],'2026-12-01T11:59:00.000Z'));
@@ -121,10 +151,16 @@ test('case materialization creates one independent lead and preserves local work
     const preserved=await db.lead.findUniqueOrThrow({where:{id:link.leadId}});
     assert.equal(preserved.stageId,next.id);
     assert.equal(preserved.name,'Local work preserved');
+    const refreshed=await read(identity,link.leadId);
+    assert.equal(refreshed?.sourceRevision,'2');
+    assert.equal(refreshed?.financial.accepted,true);
+    assert.equal(refreshed?.stageName,'Em atendimento');
+    assert.equal(refreshed?.contractSignature,'unverified');
     assert.equal((await db.lead.findUniqueOrThrow({where:{id:commercial.id}})).name,'Existing sales lead');
     assert.equal(await db.conversation.count({where:{tenantId:t.id}}),0);
     await db.operationMemberGrant.update({where:{tenantId_membershipId_pipelineId:{tenantId:t.id,membershipId:member.id,pipelineId:pipeline.id}},data:{revokedAt:new Date()}});
     await assert.rejects(materializeSyntheticCases(db,key),/CESSAO_AGENT_UNAVAILABLE/);
+    assert.equal(await read(identity,link.leadId),null);
   }finally{
     if(tenantId){
       const where={tenantId};
@@ -142,6 +178,24 @@ test('case materialization creates one independent lead and preserves local work
       await db.tenant.delete({where:{id:tenantId}});
     }
     if(userId)await db.user.delete({where:{id:userId}});
+    if(extraUsers.length)await db.user.deleteMany({where:{id:{in:extraUsers}}});
     await db.$disconnect();
   }
+});
+
+test('negotiation projection is minimal, typed and does not infer selected amount',()=>{
+  const valid={baseCents:345000,offersCents:[241500,276000],selectedOffer:3,accepted:null,payoutCompleted:false,payoutBeforeAssignment:null};
+  assert.deepEqual(negotiationSnapshot({...valid,cpf:'not-returned',pixKey:'not-returned'}),valid);
+  for(const invalid of [{...valid,baseCents:-1},{...valid,offersCents:[1.5]},{...valid,offersCents:[1,2,3,4]},{...valid,selectedOffer:4},{...valid,accepted:'yes'},null,{}])assert.equal(negotiationSnapshot(invalid),null);
+  assert.equal(parseNegotiationLeadId(new URLSearchParams('leadId=lead-a')),'lead-a');
+  for(const q of ['','leadId=a&leadId=b','leadId=a&tenantId=b','leadId=','leadId=a%2Fb'])assert.equal(parseNegotiationLeadId(new URLSearchParams(q)),null);
+});
+test('negotiation endpoint is exact and GET-only under isolated QA',()=>{
+  const url='postgresql://postgres:postgres@127.0.0.1:5432/flipform_ci?schema=public';
+  const env={CI:'true',CC02_OPERATION_QA_ENABLED:'1',DATABASE_URL:url,DIRECT_URL:url};
+  const path='/api/operation-access/qa/negotiation';
+  assert.equal(operationQaRequestPermitted(env,'localhost','GET',path),true);
+  assert.equal(operationQaApiPermitted(env,'localhost','GET',path),true);
+  assert.equal(operationQaRequestPermitted(env,'localhost','POST',path),false);
+  assert.equal(operationQaRequestPermitted(env,'localhost','GET',path+'/'),false);
 });
