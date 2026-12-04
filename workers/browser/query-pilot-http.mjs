@@ -38,7 +38,7 @@ async function post(hostname,path,body,token,request,timeout,limit=16384){
   if(r.status!==200||r.redirected||r.url!==url){await r.body?.cancel().catch(()=>{});throw deny();}
   const value=await readProbeJson(r,limit);if(!value)throw deny();return value;
 }
-export async function dispatchQueryRun({env,prepared,runtimeToken=null,request=fetch}){
+export async function dispatchQueryRun({env,prepared,runtimeToken=/** @type {string | null} */ (null),request=fetch}){
   try{
     if(!queryRuntimePerimeter(env,'issuer',env.VERCEL_URL)||!host(env.GOJUS_QUERY_WORKER_HOST,'flip-browser')||!prepared)return null;
     const result=await post(env.GOJUS_QUERY_WORKER_HOST,QUERY_RUN_PATH,{request:prepared.request,proof:prepared.proof},runtimeToken,request,85_000,512);
@@ -46,7 +46,7 @@ export async function dispatchQueryRun({env,prepared,runtimeToken=null,request=f
     return result;
   }catch{return null;}
 }
-export async function handleQueryRun({env,hostname,peerToken,body,createSandbox,runtimeToken=null,request=fetch,clock=Date.now}){
+export async function handleQueryRun({env,hostname,peerToken,body,createSandbox,runtimeToken=/** @type {string | null} */ (null),request=fetch,clock=Date.now}){
   try{
     if(!queryRuntimePerimeter(env,'worker',hostname)||!keys(body,'proof,request')||!keys(body.proof,'mfaVerifiedAt,sessionVersion')||
       !Number.isSafeInteger(body.proof.mfaVerifiedAt)||!Number.isSafeInteger(body.proof.sessionVersion)||
@@ -73,7 +73,7 @@ function stopBytes(c,now){
     typeof c.nonce!=='string'||!/^[a-f0-9]{32}$/.test(c.nonce)||![c.issuedAtMs,c.expiresAtMs,now].every(Number.isSafeInteger)||c.issuedAtMs<=0||c.issuedAtMs>now||c.expiresAtMs<=now||c.expiresAtMs-c.issuedAtMs!==20_000)throw deny();
   return Buffer.from(JSON.stringify(['gojus-query-stop:v1',c.issuerHost,c.workerHost,c.nonce,c.issuedAtMs,c.expiresAtMs]));
 }
-export async function dispatchQueryStop({env,runtimeToken=null,request=fetch,clock=Date.now}){
+export async function dispatchQueryStop({env,runtimeToken=/** @type {string | null} */ (null),request=fetch,clock=Date.now}){
   try{
     if(!queryRuntimePerimeter(env,'issuer',env.VERCEL_URL,true)||!host(env.GOJUS_QUERY_WORKER_HOST,'flip-browser'))return null;
     const now=clock(),claim={issuerHost:env.VERCEL_URL,workerHost:env.GOJUS_QUERY_WORKER_HOST,nonce:randomBytes(16).toString('hex'),issuedAtMs:now,expiresAtMs:now+20_000};
