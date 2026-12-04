@@ -13,6 +13,9 @@
     },
     "api/credential-transport-fixture.mjs": {
       "maxDuration": 15
+    },
+    "api/query-oidc-probe.mjs": {
+      "maxDuration": 15
     }
   }
 }
