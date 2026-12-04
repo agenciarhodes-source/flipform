@@ -55,3 +55,40 @@ test('hosted diagnostic is temporary, exact-path, isolated, and never relaxes ot
     assert.equal(stagingHttpRequestPermitted({...diagnostic,...override},'GET',CESSAO_HOSTED_DIAGNOSTIC),false);
   }
 });
+
+test('configuration mode admits only the native login, MFA and Cessao configuration surfaces',async()=>{
+  const {stagingConfigUiAllowed}=await import('../lib/cessao-credit/config-policy');
+  const {stagingHttpRequestPermitted,stagingOperationApiPermitted}=await import('../lib/operation-access/staging-perimeter');
+  const {probeAllowed}=await import('../lib/cessao-credit/probe-policy');
+  const config={...env,CESSAO_STAGING_HTTP_QUARANTINE:'1',CESSAO_OPERATION_PERIMETER_ENABLED:'1',
+    PR629_BLOCK_EXTERNAL_EGRESS:'true',CESSAO_PROBE_STAGING_ENABLED:'1'};
+  const routes=[
+    ['GET','/cessao-homologacao'],
+    ['POST','/api/auth/login'],['POST','/api/auth/mfa/setup'],['POST','/api/auth/mfa/enable'],
+    ['POST','/api/auth/mfa/verify'],['POST','/api/auth/logout'],
+    ['GET','/api/integrations/cessao-credit/config'],['POST','/api/integrations/cessao-credit/config'],
+    ['POST','/api/integrations/cessao-credit/test'],
+  ];
+  assert.equal(stagingConfigUiAllowed(config),true);
+  for(const [method,path] of routes)assert.equal(stagingHttpRequestPermitted(config,method!,path!),true);
+  for(const [method,path] of [
+    ['GET','/'],['GET','/dashboard'],['GET','/integrations'],['GET','/login'],
+    ['GET','/api/leads'],['POST','/api/leads'],['POST','/api/auth/complete-onboarding'],
+    ['POST','/api/auth/mfa/disable'],['GET','/api/auth/me'],['POST','/api/webhooks/whatsapp/message'],
+    ['POST','/api/cron/billing-status'],['POST','/api/integrations/cessao-credit/binding'],
+    ['GET','/api/integrations/cessao-credit/test'],['DELETE','/api/integrations/cessao-credit/config'],
+    ['GET','/cessao-homologacao/'],['POST','/api/integrations/cessao-credit/config/extra'],
+    ['GET','/api/operation-access/staging/read'],
+  ])assert.equal(stagingHttpRequestPermitted(config,method!,path!),false);
+  assert.equal(stagingOperationApiPermitted(config,tenant,'GET','/api/integrations/cessao-credit/config'),true);
+  assert.equal(stagingOperationApiPermitted(config,'wrong-tenant','GET','/api/integrations/cessao-credit/config'),false);
+  assert.equal(stagingOperationApiPermitted(config,tenant,'GET','/api/leads'),false);
+  assert.equal(probeAllowed(config,tenant),true);
+  assert.equal(probeAllowed({...config,CESSAO_PROBE_STAGING_ENABLED:'0'},tenant),false);
+  for(const change of [{CESSAO_OPERATION_PERIMETER_ENABLED:'0'},{CESSAO_CONFIG_STAGING_ENABLED:'0'},
+    {CESSAO_CONFIG_STAGING_TENANT_ID:'wrong-tenant'},{CESSAO_STAGING_HTTP_QUARANTINE:'0'},
+    {PR629_BLOCK_EXTERNAL_EGRESS:'false'},{VERCEL_ENV:'preview'},{DATABASE_URL:env.DIRECT_URL}]){
+    assert.equal(stagingConfigUiAllowed({...config,...change}),false);
+  }
+  assert.equal(probeAllowed({...config,CESSAO_OPERATION_PERIMETER_ENABLED:'0'},tenant),false);
+});

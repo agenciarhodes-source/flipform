@@ -92,12 +92,38 @@ o developer só ganha papel efetivo após o fluxo nativo de MFA. Sem platform_ad
 sem emails reais, sem credenciais financeiras. Não repetir se houver sucesso.
 Não remover dados para contornar a proteção de execução única.
 
-## 3. Transição para UI ainda não autorizada por este PR
+## 3. Configuração e teste da API em homologação isolada
 
-Quarentena permanece ativa e login/configuração continuam bloqueados.
-Antes de liberar, revisar e testar allowlist exata de login, seleção de tenant,
-enrollment e confirmação MFA, logout e rotas de configuração, com sessão
-verificada, sem liberar layout/SSR geral, jobs, callbacks ou egress.
-Não criar sessão assinada artificialmente nem conceder papel developer direto.
-Somente após esse gate, configurar chave financeira por interface segura e
-homologar o GET /me com autorização do fornecedor.
+Após o diagnóstico aprovado, bootstrap manual das identidades e CI/merge
+humano deste PR, configure em conjunto, exclusivamente no projeto
+flipform-cessao-staging (target Production técnico):
+- CESSAO_CONFIG_STAGING_ENABLED=1
+- CESSAO_CONFIG_STAGING_TENANT_ID=77d013d1-d7f2-4ee8-b311-d6efed740002
+- CESSAO_OPERATION_PERIMETER_ENABLED=1
+- CESSAO_PROBE_STAGING_ENABLED=1 (somente quando o fornecedor autorizar a chave de homologação)
+- CESSAO_DIAGNOSTIC_ENABLED=0 (diagnóstico já concluído)
+
+Preservar CESSAO_DEDICATED_STAGING=1, CESSAO_STAGING_HTTP_QUARANTINE=1,
+PR629_BLOCK_EXTERNAL_EGRESS=true, Vercel Authentication e todas as chaves
+existentes. Não ativar CESSAO_OPERATION_READ_ENABLED ou CESSAO_BINDING_DRAFT_ENABLED.
+O único egress permitido por esta entrega, mediante opt-in e MFA, é o probe
+existente, fixo em GET https://financas.junqueiraadv.online/api/cessao/v1/me.
+Sem novos transports, importação, webhooks, jobs ou permissões de produção.
+
+Abra /cessao-homologacao no deployment imutável que contém o SHA aprovado e
+as flags. Use cessao-developer@example.invalid com a senha definida localmente
+no bootstrap. Selecione explicitamente a empresa, ative MFA pelo autenticador,
+guarde os códigos de recuperação localmente, entre novamente e confirme um
+novo código. O próprio backend verifica a sessão, o grant, o entitlement e
+o plano antes de permitir o cartão nativo. O acesso é somente ao tenant de QA.
+
+Cadastre a chave financeira autorizada no campo de senha do cartão existente.
+Não envie chave ou QR code pelo chat, nem logs ou prints com segredos.
+Clique Testar conexão; resultado accepted_http confirma HTTP 200 JSON,
+não o escopo nem o conteúdo do contrato. A credencial continua desativada.
+Rejeição, escopo insuficiente, 429 ou indisponibilidade não autorizam bypass.
+A interface não cria pipeline ou importa casos. A próxima entrega deve
+usar o cliente de leitura e o motor de sincronização existentes, validar
+abas/situações/contrato e liberar operação real somente com isolamento
+e aprovações já definidos. A página é temporária de homologação, não
+uma nova experiência final para os clientes.

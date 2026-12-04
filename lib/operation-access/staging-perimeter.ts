@@ -1,7 +1,19 @@
 import { CESSAO_HOSTED_DIAGNOSTIC, hostedDiagnosticAllowed } from '../cessao-credit/hosted-diagnostic-policy';
-import { dedicatedCessaoProject } from '../cessao-credit/staging-target';
-import { stagingConfigAllowed } from '../cessao-credit/config-policy';
+import { CESSAO_QA_TENANT_ID, dedicatedCessaoProject } from '../cessao-credit/staging-target';
+import { stagingConfigAllowed, stagingConfigUiAllowed } from '../cessao-credit/config-policy';
 type Env = Readonly<Record<string,string|undefined>>;
+
+export const STAGING_CONFIG_PAGE='/cessao-homologacao';
+const CONFIG='/api/integrations/cessao-credit/config';
+const PROBE='/api/integrations/cessao-credit/test';
+const AUTH_POST=new Set(['/api/auth/login','/api/auth/mfa/setup','/api/auth/mfa/enable','/api/auth/mfa/verify','/api/auth/logout']);
+function configApiRequest(method:string,path:string){
+  return (path===CONFIG&&(method==='GET'||method==='POST'))||(path===PROBE&&method==='POST');
+}
+export function stagingConfigUiRequestPermitted(env:Env,method:string,path:string):boolean{
+  return stagingConfigUiAllowed(env)&&((method==='GET'&&path===STAGING_CONFIG_PAGE)||
+    (method==='POST'&&AUTH_POST.has(path))||configApiRequest(method,path));
+}
 
 export const STAGING_OPERATION_READ = '/api/operation-access/staging/read';
 
@@ -27,6 +39,7 @@ export function stagingOperationReadAllowed(env:Env,tenantId:string):boolean{
 export function stagingHttpRequestPermitted(env:Env,method:string,path:string):boolean{
   if(path===CESSAO_HOSTED_DIAGNOSTIC)return method==='GET'&&hostedDiagnosticAllowed(env);
   if(!stagingHttpQuarantineEnabled(env))return true;
+  if(stagingConfigUiRequestPermitted(env,method,path))return true;
   return stagingOperationReadAllowed(env,env.CESSAO_CONFIG_STAGING_TENANT_ID||'')&&
     method==='GET'&&path===STAGING_OPERATION_READ;
 }
@@ -36,5 +49,6 @@ export function stagingHttpRequestPermitted(env:Env,method:string,path:string):b
  */
 export function stagingOperationApiPermitted(env:Env,tenantId:string,method:string,path:string):boolean{
   if(!stagingHttpQuarantineEnabled(env)&&!stagingOperationPerimeterEnabled(env,tenantId))return true;
+  if(stagingConfigUiAllowed(env)&&tenantId===CESSAO_QA_TENANT_ID&&configApiRequest(method,path))return true;
   return stagingOperationReadAllowed(env,tenantId)&&method==='GET'&&path===STAGING_OPERATION_READ;
 }

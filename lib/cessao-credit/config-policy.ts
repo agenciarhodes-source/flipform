@@ -9,6 +9,13 @@ export function stagingConfigAllowed(env: Env, tenantId: string) {
   return tenantId===CESSAO_QA_TENANT_ID&&env.CESSAO_CONFIG_STAGING_TENANT_ID===tenantId&&
     env.CESSAO_CONFIG_STAGING_ENABLED==='1'&&dedicatedCessaoDeployment(env)&&dedicatedCessaoDatabaseAllowed(env);
 }
+/** Configuration only: no general app, jobs, imports or external egress opt-in. */
+export function stagingConfigUiAllowed(env: Env) {
+  return stagingConfigAllowed(env,CESSAO_QA_TENANT_ID)&&
+    env.CESSAO_STAGING_HTTP_QUARANTINE==='1'&&env.CESSAO_OPERATION_PERIMETER_ENABLED==='1'&&
+    env.PR629_BLOCK_EXTERNAL_EGRESS==='true';
+}
+export const CESSAO_QA_DEVELOPER_EMAIL='cessao-developer@example.invalid';
 export function parseConfigMutation(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const b = value as Record<string,unknown>;

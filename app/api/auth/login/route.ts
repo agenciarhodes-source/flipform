@@ -1,3 +1,5 @@
+import { stagingConfigUiAllowed, CESSAO_QA_DEVELOPER_EMAIL } from '@/lib/cessao-credit/config-policy';
+import { CESSAO_QA_TENANT_ID } from '@/lib/cessao-credit/staging-target';
 import { NextResponse } from 'next/server';
 import { getClientIp, rateLimit, rateLimitResponse } from '@/lib/rate-limit';
 import { prisma } from '@/lib/prisma';
@@ -32,8 +34,12 @@ export async function POST(req: Request) {
     const { email, password } = parsed.data;
     const normalizedEmail = email.trim().toLowerCase();
 
+    const cessaoUi=stagingConfigUiAllowed(process.env);
+    if(cessaoUi&&(normalizedEmail!==CESSAO_QA_DEVELOPER_EMAIL||
+      (parsed.data.tenantId!==undefined&&parsed.data.tenantId!==CESSAO_QA_TENANT_ID)))
+      return NextResponse.json({error:'Credenciais inválidas'},{status:401});
     const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
-    if (!user) {
+    if (!user || (cessaoUi&&user.globalRole!=='developer_account')) {
       logLogin('invalid_credentials', { ip, email: normalizedEmail, reason: 'user_not_found' });
       return NextResponse.json({ error: 'Credenciais inválidas' }, { status: 401 });
     }
