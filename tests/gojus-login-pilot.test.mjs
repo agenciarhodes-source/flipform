@@ -184,3 +184,22 @@ test('query recipient fails closed on revocation, failed persistence, expired ti
   assert.equal(await fail.recipient.openOnce(fail.packet,async()=>true,async p=>{retained=p;throw Error('synthetic failure');}),false);
   assert.ok(retained.every(b=>b===0));assert.equal(await fail.recipient.openOnce(fail.packet,async()=>true,handle),false);
 });
+
+
+import {createQueryWorkerChallenge,registerQueryWorker,verifyQueryWorkerRegistration} from '../workers/browser/query-worker-identity.mjs';
+test('query worker identity authenticates both parties and binds generated recipient to exact scope and hosts',()=>{
+  const issuer=envelopeKeyPair('ed25519'),worker=envelopeKeyPair('ed25519'),foreign=envelopeKeyPair('ed25519');
+  const issuerHost='flipform-fixture-agenciarhodes-2076s-projects.vercel.app',workerHost='flip-browser-fixture-agenciarhodes-2076s-projects.vercel.app';
+  const scope=envelopeScope;
+  const request=createQueryWorkerChallenge({scope,issuerHost,workerHost,signingKey:issuer.privateKey,now:envelopeNow});
+  const workerArgs={request,issuerHost,workerHost,issuerKey:issuer.publicKey,workerSigningKey:worker.privateKey,clock:()=>envelopeNow};
+  const {recipient,registration}=registerQueryWorker(workerArgs);
+  const args={registration,scope,issuerHost,workerHost,issuerKey:issuer.publicKey,workerPublicKey:worker.publicKey.export({format:'der',type:'spki'}).toString('base64url'),now:envelopeNow};
+  assert.equal(verifyQueryWorkerRegistration(args),recipient.recipientPublicKey);
+  const other=registerQueryWorker({...workerArgs,workerSigningKey:foreign.privateKey});
+  for(const patch of [{registration:other.registration},{registration:{...registration,recipientPublicKey:other.recipient.recipientPublicKey}},{registration:{...registration,issuerSignature:'x'.repeat(86)}},{scope:{...scope,actorId:'other'}},{scope:{...scope,runId:'a'.repeat(32)}},{workerHost:workerHost.replace('fixture','other')},{now:envelopeNow+QUERY_ENVELOPE_TTL_MS},{workerPublicKey:issuer.publicKey.export({format:'der',type:'spki'}).toString('base64url')}])assert.equal(verifyQueryWorkerRegistration({...args,...patch}),null);
+  assert.throws(()=>registerQueryWorker({...workerArgs,issuerKey:foreign.publicKey}));
+  assert.throws(()=>registerQueryWorker({...workerArgs,workerSigningKey:issuer.privateKey}));
+  assert.throws(()=>registerQueryWorker({...workerArgs,request:{...request,challenge:{...request.challenge,nonce:'c'.repeat(32)}}}));
+  assert.throws(()=>createQueryWorkerChallenge({scope,issuerHost:'flipform-staging-test-agenciarhodes-2076s-projects.vercel.app',workerHost,signingKey:issuer.privateKey,now:envelopeNow}));
+});

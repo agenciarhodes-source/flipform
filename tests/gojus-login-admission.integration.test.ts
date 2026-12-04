@@ -80,7 +80,8 @@ test('synthetic transport tickets are persistent, single-use, expire and reject 
 import {randomUUID,randomBytes,createHash,generateKeyPairSync} from 'node:crypto';
 import {sealCredential} from '../lib/universal-connectors/vault';
 import {GOJUS_LOGIN_URL,queryVaultBinding} from '../lib/gojus/personal-account-rules';
-import {createQueryRecipient,queryEnvelopeBinding} from '../workers/browser/query-login-envelope.mjs';
+import {queryEnvelopeBinding} from '../workers/browser/query-login-envelope.mjs';
+import {createQueryWorkerChallenge,registerQueryWorker} from '../workers/browser/query-worker-identity.mjs';
 import {reserveQueryAdmission,consumeQueryAdmission,queryAdmissionGateKey,queryAdmissionRunKey,queryAdmissionBindingKey,queryCredentialVersion,issueReservedQueryEnvelope,type QueryBinding} from '../lib/gojus/query-login-admission';
 
 test('query admission validates live operator, separate grants, credential version, binding, gate and replay in PostgreSQL',{skip:process.env.CI!=='true'},async()=>{
@@ -159,36 +160,41 @@ test('query admission validates live operator, separate grants, credential versi
     // End-to-end local vault -> signed envelope -> durable consume -> ephemeral recipient.
     // No real credentials, remote worker, network or browser.
     await arm();
-    const signer=generateKeyPairSync('ed25519');
+    const signer=generateKeyPairSync('ed25519'),workerSigner=generateKeyPairSync('ed25519');
+    const workerHost='flip-browser-fixture-agenciarhodes-2076s-projects.vercel.app';
     const vault={id:'synthetic-query-key',bytes:Buffer.alloc(32,17)};
     const login={email:'query-fixture@example.invalid',password:'synthetic-query-password'};
     const encrypted=sealCredential(JSON.stringify({...login,url:GOJUS_LOGIN_URL}),queryVaultBinding(tid,cid),vault);
     await a.universalConnectionCredential.update({where:credentialWhere,data:encrypted});
-    const issuerEnv={...env,GOJUS_QUERY_VAULT_TRANSPORT_ENABLED:'1',GOJUS_PRODUCTION_VAULT_KEY:vault.bytes.toString('base64url'),GOJUS_PRODUCTION_VAULT_KEY_ID:vault.id,GOJUS_QUERY_ISSUER_SIGNING_KEY:signer.privateKey.export({format:'der',type:'pkcs8'}).toString('base64url')};
+    const issuerEnv={...env,GOJUS_QUERY_WORKER_IDENTITY_ENABLED:'1',GOJUS_QUERY_WORKER_HOST:workerHost,GOJUS_QUERY_WORKER_PUBLIC_KEY:workerSigner.publicKey.export({format:'der',type:'spki'}).toString('base64url'),GOJUS_QUERY_VAULT_TRANSPORT_ENABLED:'1',GOJUS_PRODUCTION_VAULT_KEY:vault.bytes.toString('base64url'),GOJUS_PRODUCTION_VAULT_KEY_ID:vault.id,GOJUS_QUERY_ISSUER_SIGNING_KEY:signer.privateKey.export({format:'der',type:'pkcs8'}).toString('base64url')};
     const issued=fixture({credentialVersion:queryCredentialVersion(encrypted)});
-    const receiver=createQueryRecipient({scope:issued.scope,verificationKey:signer.publicKey});
-    assert.equal(await issueReservedQueryEnvelope(issued.scope,proof,receiver.recipientPublicKey,a,{...issuerEnv,GOJUS_QUERY_VAULT_TRANSPORT_ENABLED:'0'}),null);
-    assert.equal(await issueReservedQueryEnvelope(issued.scope,proof,receiver.recipientPublicKey,a,{...issuerEnv,GOJUS_PRODUCTION_VAULT_KEY_ID:'wrong-key'}),null);
+    const registered=(scope:QueryBinding['scope'])=>registerQueryWorker({request:createQueryWorkerChallenge({scope,issuerHost:env.VERCEL_URL,workerHost,signingKey:signer.privateKey}),issuerHost:env.VERCEL_URL,workerHost,issuerKey:signer.publicKey,workerSigningKey:workerSigner.privateKey});
+    const {recipient:receiver,registration}=registered(issued.scope);
+    assert.equal(await issueReservedQueryEnvelope(issued.scope,proof,receiver.recipientPublicKey,a,issuerEnv),null);
+    assert.equal(await issueReservedQueryEnvelope(issued.scope,proof,{...registration,workerSignature:'x'.repeat(86)},a,issuerEnv),null);
+    assert.equal(await issueReservedQueryEnvelope(issued.scope,proof,registration,a,{...issuerEnv,GOJUS_QUERY_WORKER_IDENTITY_ENABLED:'0'}),null);
+    assert.equal(await issueReservedQueryEnvelope(issued.scope,proof,registration,a,{...issuerEnv,GOJUS_QUERY_VAULT_TRANSPORT_ENABLED:'0'}),null);
+    assert.equal(await issueReservedQueryEnvelope(issued.scope,proof,registration,a,{...issuerEnv,GOJUS_PRODUCTION_VAULT_KEY_ID:'wrong-key'}),null);
     assert.equal(await a.rateLimitBucket.count({where:{keyHash:queryAdmissionRunKey(issued.scope)}}),0);
-    const packet=await issueReservedQueryEnvelope(issued.scope,proof,receiver.recipientPublicKey,a,issuerEnv);
+    const packet=await issueReservedQueryEnvelope(issued.scope,proof,registration,a,issuerEnv);
     assert.ok(packet);
     const binding=queryEnvelopeBinding(packet) as QueryBinding;
     touched.add(queryAdmissionBindingKey(binding,proof,epoch));
     assert.ok(!JSON.stringify(packet).includes(login.password));
-    assert.equal(await issueReservedQueryEnvelope(issued.scope,proof,receiver.recipientPublicKey,b,issuerEnv),null);
+    assert.equal(await issueReservedQueryEnvelope(issued.scope,proof,registration,b,issuerEnv),null);
     let handled=0;
     assert.equal(await receiver.openOnce(packet,(claim:QueryBinding)=>consumeQueryAdmission(claim,proof,b,issuerEnv),async (plain:Buffer)=>{assert.deepEqual(JSON.parse(plain.toString('utf8')),login);handled++;}),true);
     assert.equal(handled,1);
     assert.equal(await receiver.openOnce(packet,async()=>true,async()=>{handled++;}),false);
     const blocked=fixture({credentialVersion:queryCredentialVersion(encrypted)});
-    const blockedReceiver=createQueryRecipient({scope:blocked.scope,verificationKey:signer.publicKey});
-    const blockedPacket=await issueReservedQueryEnvelope(blocked.scope,proof,blockedReceiver.recipientPublicKey,a,issuerEnv);
+    const {recipient:blockedReceiver,registration:blockedRegistration}=registered(blocked.scope);
+    const blockedPacket=await issueReservedQueryEnvelope(blocked.scope,proof,blockedRegistration,a,issuerEnv);
     assert.ok(blockedPacket);
     touched.add(queryAdmissionBindingKey(queryEnvelopeBinding(blockedPacket) as QueryBinding,proof,epoch));
     await a.rateLimitBucket.update({where:{keyHash:gateKey},data:{count:0,resetAt:new Date(),updatedAt:new Date()}});
     assert.equal(await blockedReceiver.openOnce(blockedPacket,(claim:QueryBinding)=>consumeQueryAdmission(claim,proof,b,issuerEnv),async()=>{handled++;}),false);
     assert.equal(handled,1);
-    assert.equal(await issueReservedQueryEnvelope(fixture({credentialVersion:queryCredentialVersion(encrypted)}).scope,proof,blockedReceiver.recipientPublicKey,a,issuerEnv),null);
+    assert.equal(await issueReservedQueryEnvelope(fixture({credentialVersion:queryCredentialVersion(encrypted)}).scope,proof,blockedRegistration,a,issuerEnv),null);
     await a.universalConnectionCredential.update({where:credentialWhere,data:initial});
     const expiredAt=Date.now()-1000;
     await arm();
