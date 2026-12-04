@@ -1,4 +1,4 @@
-import { stagingOperationApiPermitted } from './operation-access/staging-perimeter';
+import { stagingOperationApiPermitted, stagingOperationPerimeterEnabled } from './operation-access/staging-perimeter';
 import { operationQaApiPermitted } from './operation-access/qa-read-policy';
 import bcrypt from "bcryptjs";
 import { cookies } from "next/headers";
@@ -94,6 +94,7 @@ export async function getSession(): Promise<SessionPayload | null> {
   const token = await readCookieToken();
   if (!token) return null;
   const raw = verifyToken(token);
+  if (raw && stagingOperationPerimeterEnabled(process.env, raw.tenantId)) return null;
   // Server-rendered pages still using getSession must never trust a stale
   // privileged developer claim: revalidate revocation and MFA against DB.
   if (raw?.role === 'developer') return verifiedSession(raw);
@@ -124,7 +125,9 @@ export async function getVerifiedSessionFromRequest(req: NextRequest): Promise<S
 
 export async function getVerifiedSession(): Promise<SessionPayload | null> {
   const token = await readCookieToken();
-  return verifiedSession(token ? verifyToken(token) : null);
+  const raw = token ? verifyToken(token) : null;
+  if (raw && stagingOperationPerimeterEnabled(process.env, raw.tenantId)) return null;
+  return verifiedSession(raw);
 }
 
 const SESSION_ENDED = { error: "Sua sessão terminou. Entre novamente.", code: "session_revoked" };
