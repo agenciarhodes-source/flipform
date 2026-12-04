@@ -310,7 +310,9 @@ jobs:
           npx prisma migrate diff --from-schema-datamodel prisma/schema.prisma --to-schema-datamodel "$work/predecessor.prisma" --script > "$work/reverse.sql"
           python scripts/cessao-ddl-guard.py forward "$work/forward.sql"
           python scripts/cessao-ddl-guard.py reverse "$work/reverse.sql"
-          sha256sum "$work/forward.sql" "$work/reverse.sql"
+          migration=prisma/migrations/20261204120000_cessao_credit_foundation/migration.sql
+          python scripts/cessao-ddl-guard.py forward "$migration"
+          sha256sum "$work/forward.sql" "$work/reverse.sql" "$migration"
           sudo -u postgres createdb flipform_cessao_full
           export DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:5432/flipform_cessao_full?schema=public'
           export DIRECT_URL="$DATABASE_URL"
@@ -323,8 +325,9 @@ jobs:
           npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
           "${psql_local[@]}" --single-transaction -f tests/sql/cessao-empty-rollback-guard.sql -f "$work/reverse.sql"
           npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel "$work/predecessor.prisma" --exit-code
-          "${psql_local[@]}" --single-transaction -f "$work/forward.sql"
+          "${psql_local[@]}" --single-transaction -f "$migration"
           npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+          echo CESSAO_VERSIONED_MIGRATION_OK
           echo CESSAO_CONSOLIDATED_DELTA_OK
 
       - name: Global catalog additive SQL rehearsal (disposable PostgreSQL)
