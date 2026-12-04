@@ -323,18 +323,19 @@ test('query OIDC verifies RSA signature and exact team, production project and d
 import {queryProbeConfig,newQueryProbe,queryProbeOutbound,queryProbeWorker,QUERY_PROBE_PATH,QUERY_PROBE_CALLBACK} from '../workers/browser/query-oidc-probe.mjs';
 
 
-import {queryRuntimeConfig,runQueryVm,stopQueryVmPass} from '../workers/browser/query-pilot-runtime.mjs';
+import {queryRuntimeConfig,runQueryVm,stopQueryVmPass,queryLoginRequestDecision} from '../workers/browser/query-pilot-runtime.mjs';
 import {queryRuntimePerimeter,dispatchQueryRun,handleQueryRun} from '../workers/browser/query-pilot-http.mjs';
 test('operational query VM has a hard timeout, restricted network, stdin-only credential delivery and mandatory stop',async()=>{
-  const env={GOJUS_QUERY_EXTERNAL_LOGIN_ENABLED:'1',GOJUS_QUERY_EGRESS_VERIFIED:'1',GOJUS_QUERY_SNAPSHOT_ID:'snap_fixture',GOJUS_QUERY_SUCCESS_URL:'https://sistema.gojus.com.br/fixture-landing',GOJUS_QUERY_LOGIN_POST_URL:'https://sistema.gojus.com.br/user/login'};
+  const env={GOJUS_QUERY_EXTERNAL_LOGIN_ENABLED:'1',GOJUS_QUERY_EGRESS_VERIFIED:'1',GOJUS_QUERY_SNAPSHOT_ID:'snap_fixture',GOJUS_QUERY_SUCCESS_URL:'https://sistema.gojus.com.br/comercial/precadastro',GOJUS_QUERY_LOGIN_POST_URL:'https://api-gojus.obsis.com.br/prd/auth/v1/authentication/token/'};
   const config=queryRuntimeConfig(env);
   assert.ok(config);
+  assert.equal(queryRuntimeConfig({...env,GOJUS_QUERY_LOGIN_POST_URL:'https://sistema.gojus.com.br/user/login'}),null);
   assert.equal(queryRuntimeConfig({...env,GOJUS_QUERY_EGRESS_VERIFIED:'0'}),null);
   assert.equal(queryRuntimeConfig({...env,GOJUS_QUERY_SUCCESS_URL:'https://other.invalid/'}),null);
   const plain=Buffer.from(JSON.stringify(envelopeLogin));let stopped=0,seen=0;
   const createSandbox=async opts=>{
     assert.equal(opts.timeout,60000);assert.equal(opts.persistent,false);assert.deepEqual(opts.ports,[]);
-    assert.deepEqual(opts.networkPolicy,{allow:['sistema.gojus.com.br']});assert.equal(opts.name,'flip-browser-query-'+envelopeScope.runId);
+    assert.deepEqual(opts.networkPolicy,{allow:['sistema.gojus.com.br','api-gojus.obsis.com.br']});assert.equal(opts.name,'flip-browser-query-'+envelopeScope.runId);
     return {writeFiles:async files=>{assert.equal(files.length,1);assert.equal(files[0].path,'query-login.mjs');assert.ok(!files[0].content.includes(Buffer.from(envelopeLogin.password)));},runCommand:async cmd=>{
       assert.equal(cmd.stdin,true);assert.equal(cmd.detached,true);assert.ok(!JSON.stringify(cmd).includes(envelopeLogin.password));
       return {writeStdin:async b=>{assert.deepEqual(JSON.parse(b.toString()),envelopeLogin);seen++;},closeStdin:async()=>{},wait:async()=>({exitCode:0,stdout:async()=>JSON.stringify({result:'login_ok',sessionClosed:true})})};
@@ -362,4 +363,22 @@ test('operational transport refuses disabled flags and staging without network o
   assert.equal(await dispatchQueryRun({env,prepared:{},request:mustNot}),null);
   assert.equal(await dispatchQueryRun({env:{...enabled,GOJUS_QUERY_WORKER_HOST:'flip-browser-fixture-agenciarhodes-2076s-projects.vercel.app',VERCEL_OIDC_TOKEN:'build.token.fixture'},prepared:{},request:mustNot}),null);
   assert.equal(await handleQueryRun({env:{...env,VERCEL_URL:'flip-browser-staging-fixture-agenciarhodes-2076s-projects.vercel.app'},hostname:'flip-browser-staging-fixture-agenciarhodes-2076s-projects.vercel.app',peerToken:'invalid',body:{},createSandbox:mustNot,request:mustNot}),null);
+});
+
+test('SPA login permits only the observed token POST once and bounded session bootstrap',()=>{
+  const token='https://api-gojus.obsis.com.br/prd/auth/v1/authentication/token/';
+  const decide=(url,method,submitAllowed=false,postSeen=false,redirected=false)=>queryLoginRequestDecision({url,method,submitAllowed,postSeen,redirected});
+  assert.equal(decide(token,'POST'),'deny');
+  assert.equal(decide(token,'OPTIONS'),'read');
+  assert.equal(decide(token,'POST',true),'token');
+  assert.equal(decide(token,'POST',true,true),'deny');
+  assert.equal(decide(token,'POST',true,false,true),'deny');
+  assert.equal(decide(token+'?extra=1','POST',true),'deny');
+  assert.equal(decide('https://sistema.gojus.com.br/user/login?unexpected=1','GET',true),'deny');
+  assert.equal(decide('https://api-gojus.obsis.com.br/prd/auth/v1/authentication/userdata/?cd_empresa=123','GET',true,true),'read');
+  assert.equal(decide('https://api-gojus.obsis.com.br/prd/base/v1/versao-front/','GET',true,true),'read');
+  for(const method of ['POST','PUT','PATCH','DELETE','GET','OPTIONS']){
+    assert.equal(decide('https://api-gojus.obsis.com.br/prd/comercial/v1/precadastro/',method,true,true),'deny');
+    assert.equal(decide('https://other.invalid/',method,true,true),'deny');
+  }
 });
