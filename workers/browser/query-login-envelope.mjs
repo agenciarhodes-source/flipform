@@ -43,8 +43,8 @@ function signedBytes(associated,p){
 }
 // The exact fixed destination is not accepted from the browser or an arbitrary URL parameter.
 function validLogin(v){
-  return ownKeys(v,'email,password')&&typeof v.email==='string'&&v.email.length<=254&&/^\\S+@[^\\s@]+\\.[^\\s@]+$/.test(v.email)&&
-    typeof v.password==='string'&&v.password.length>=1&&v.password.length<=1024&&!/[\\u0000-\\u001f\\u007f]/.test(v.password);
+  return ownKeys(v,'email,password')&&typeof v.email==='string'&&v.email.length<=254&&/^\S+@[^\s@]+\.[^\s@]+$/.test(v.email)&&
+    typeof v.password==='string'&&v.password.length>=1&&v.password.length<=1024&&!/[\u0000-\u001f\u007f]/.test(v.password);
 }
 export function sealQueryEnvelope({scope,recipientPublicKey,signingKey,login,now=Date.now()}){
   if(signingKey?.type!=='private'||signingKey.asymmetricKeyType!=='ed25519'||!validLogin(login))throw deny();
