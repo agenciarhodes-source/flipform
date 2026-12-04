@@ -46,9 +46,10 @@ def test_dashboard_ui_has_filters_charts_empty_and_error_states():
     assert "Estado" in page
     assert "Cidade" in page
     assert "Leads por dia" in page
-    assert "Perfil do funil" in page
+    assert '<ProfilePanel title="Perfil dos leads" rows={data.profile.temperature}' in page
+    assert '<ProfilePanel title="Perfil por status" rows={data.profile.status}' in page
     assert "Mapa de leads" in page
-    assert "Selecione um pipeline para visualizar as etapas do funil." in page
+    assert "Selecione um pipeline ou formulário para visualizar o funil." in page
     assert "Não foi possível carregar o dashboard." in page
     assert "Tentar novamente" in page
     assert "Ainda não há leads suficientes para gerar métricas." in page
@@ -91,7 +92,11 @@ def test_dashboard_ui_has_executive_top_and_activity_pulse():
     assert "TeamActivityPulse" in page
     assert "Pulso do dia — atividade da equipe nas últimas 24h" in page
     assert "Ao vivo" in page
-    assert "Receita do período" in page
+    assert '<ManagerCard title="Receita"' in page
+    assert 'label="Receita no período"' in page
+    assert '<ManagerCard title="Leads"' in page
+    assert '<ManagerCard title="Atendimento"' in page
+    assert '<ManagerTop data={data} series={dailySeries}' in page
     assert "moneyFromCents" in page
     assert "Novos leads" in page
     assert "Tempo médio até fechamento" in page
@@ -123,14 +128,23 @@ def test_kanban_move_marks_final_stage_as_won_and_hot():
 
 def test_dashboard_ui_distinguishes_customers_from_purchases_and_mirrors_pipeline_stages():
     page = (ROOT / "app/(app)/dashboard/page.tsx").read_text()
-    assert 'title="Compras"' in page
-    assert 'title="Clientes"' in page
-    assert 'financial.buyingCustomers.current' in page
-    assert 'Compras contam transações; clientes contam pessoas' in page
-    assert 'function FunnelStageMetrics' in page
-    assert 'data.funnel.stages.map' in page
-    assert '2xl:grid-cols-8' in page
-    assert 'Os blocos acompanham automaticamente as etapas do pipeline ou formulário selecionado.' in page
+    # Keep purchases (transactions) and buying customers (people) distinct.
+    financial_panel = page.split("function FinancialPanel(", 1)[1].split("function ProfilePanel(", 1)[0]
+    assert "const f = data.executive.financial" in financial_panel
+    assert "label: 'Compras', value: hasRevenue ? intFormat.format(f.purchases.current)" in financial_panel
+    assert "label: 'Clientes compradores', value: hasRevenue ? intFormat.format(f.buyingCustomers.current)" in financial_panel
+    assert "metrics.map(m =>" in financial_panel
+    # The new horizontal funnel must still use the selected pipeline's real stages.
+    funnel_panel = page.split("function FunnelPanel(", 1)[1].split("function FinancialPanel(", 1)[0]
+    assert "const stages = data.funnel?.stages ?? []" in funnel_panel
+    assert "stages.map(stage =>" in funnel_panel
+    assert "key={stage.id}" in funnel_panel
+    assert "{stage.name}" in funnel_panel
+    assert "{stage.count}" in funnel_panel
+    assert "rate(stage.advanceRate)" in funnel_panel
+    assert "rate(stage.dropOffRate)" in funnel_panel
+    assert "stage.color" in funnel_panel
+    assert "<FunnelPanel data={data}" in page
 
 
 def test_dashboard_supports_up_to_eight_personalized_metrics_and_print_export():
