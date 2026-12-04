@@ -351,6 +351,11 @@ test('operational query VM has a hard timeout, restricted network, stdin-only cr
 test('operational transport refuses disabled flags and staging without network or sandbox contact',async()=>{
   const env={VERCEL:'1',VERCEL_ENV:'production',VERCEL_URL:'flipform-fixture-agenciarhodes-2076s-projects.vercel.app'};
   assert.equal(queryRuntimePerimeter(env,'issuer',env.VERCEL_URL),false);
+  const enabled={...env,GOJUS_QUERY_LOGIN_ADMISSION_ENABLED:'1',GOJUS_QUERY_VAULT_TRANSPORT_ENABLED:'1',GOJUS_QUERY_WORKER_IDENTITY_ENABLED:'1',GOJUS_QUERY_ORCHESTRATION_ENABLED:'1',GOJUS_QUERY_OIDC_ENABLED:'1',GOJUS_QUERY_RELEASE_KEYS_VERIFIED:'1',GOJUS_QUERY_EXTERNAL_LOGIN_ENABLED:'1',GOJUS_QUERY_EGRESS_VERIFIED:'1',GOJUS_QUERY_OIDC_PROBE_ENABLED:'0',GOJUS_TRANSPORT_FIXTURE_ENABLED:'0',GOJUS_PILOT_FIXTURE_ENABLED:'0',FLIP_BROWSER_QA_ENABLED:'0',GOJUS_LOGIN_TEST_ENABLED:'0',GOJUS_LOGIN_CONFIG_ENABLED:'0'};
+  assert.equal(queryRuntimePerimeter(enabled,'issuer',enabled.VERCEL_URL),true);
+  assert.equal(queryRuntimePerimeter({...enabled,GOJUS_QUERY_RELEASE_KEYS_VERIFIED:'0'},'issuer',enabled.VERCEL_URL),false);
+  assert.equal(queryRuntimePerimeter({...enabled,GOJUS_QUERY_EXTERNAL_LOGIN_ENABLED:'0'},'issuer',enabled.VERCEL_URL),false);
+  assert.equal(queryRuntimePerimeter({...enabled,GOJUS_QUERY_EXTERNAL_LOGIN_ENABLED:'0'},'issuer',enabled.VERCEL_URL,true),true);
   const mustNot=async()=>{assert.fail('must not call');};
   assert.equal(await dispatchQueryRun({env,prepared:{},request:mustNot}),null);
   assert.equal(await handleQueryRun({env:{...env,VERCEL_URL:'flip-browser-staging-fixture-agenciarhodes-2076s-projects.vercel.app'},hostname:'flip-browser-staging-fixture-agenciarhodes-2076s-projects.vercel.app',peerToken:'invalid',body:{},createSandbox:mustNot,request:mustNot}),null);

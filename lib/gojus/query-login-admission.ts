@@ -118,6 +118,7 @@ async function authorize(tx:Tx,s:QueryScope,p:QueryOperatorProof,env:Env){
   const grants=await tx.$queryRaw<Array<{feature:string}>>`
     SELECT feature FROM tenant_entitlement_grants WHERE tenant_id=${s.tenantId}
       AND feature IN ('gojus_robot','gojus_personal_accounts') AND enabled=true AND revoked_at IS NULL
+      AND reason NOT LIKE 'gojus-query-release:v1:%' AND reason<>'gojus-oidc-probe-v1'
       AND starts_at<=${now} AND expires_at>=${new Date(s.expiresAtMs)}
       AND length(trim(approved_by))>0 AND length(trim(reason))>0 FOR SHARE`;
   if(!['gojus_robot','gojus_personal_accounts'].every(f=>grants.some(g=>g.feature===f)))throw deny();
@@ -294,6 +295,7 @@ export async function changeQueryPilotGate(actor:GateActor,proof:QueryOperatorPr
         const expiry=new Date(now.getTime()+armMs);
         const grants=await tx.$queryRaw<Array<{feature:string}>>`SELECT feature FROM tenant_entitlement_grants
           WHERE tenant_id=${a.tenantId} AND feature IN ('gojus_robot','gojus_personal_accounts') AND enabled=true AND revoked_at IS NULL
+      AND reason NOT LIKE 'gojus-query-release:v1:%' AND reason<>'gojus-oidc-probe-v1'
           AND starts_at<=${now} AND expires_at>=${expiry} AND length(trim(approved_by))>0 AND length(trim(reason))>0 FOR SHARE`;
         if(!['gojus_robot','gojus_personal_accounts'].every(f=>grants.some(g=>g.feature===f)))throw deny();
         await lockQueryRelease(tx,a.tenantId,env,now,expiry);

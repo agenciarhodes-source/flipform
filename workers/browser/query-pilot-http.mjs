@@ -28,6 +28,7 @@ function key(raw,kind){
     if(k.asymmetricKeyType!=='ed25519')throw deny();return k;
   }finally{der.fill(0);}
 }
+// Runtime identity supplied by the platform. Never use the browser's authorization header.
 const runtimeToken=env=>env.VERCEL_OIDC_TOKEN||'';
 async function post(hostname,path,body,token,request,timeout,limit=16384){
   const headers=queryOidcHeaders(token);
