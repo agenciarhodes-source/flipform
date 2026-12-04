@@ -1,3 +1,4 @@
+import { dedicatedCessaoProject } from '../cessao-credit/staging-target';
 import { stagingConfigAllowed } from '../cessao-credit/config-policy';
 type Env = Readonly<Record<string,string|undefined>>;
 
@@ -8,8 +9,7 @@ export const STAGING_OPERATION_READ = '/api/operation-access/staging/read';
  * A malformed or missing tenant binding must not open the HTTP perimeter.
  */
 export function stagingHttpQuarantineEnabled(env:Env):boolean{
-  return env.CESSAO_STAGING_HTTP_QUARANTINE==='1'&&env.VERCEL==='1'&&env.VERCEL_ENV==='production'&&
-    /^flipform-staging-[a-z0-9]+-agenciarhodes-2076s-projects\.vercel\.app$/.test(env.VERCEL_URL||'');
+  return env.CESSAO_STAGING_HTTP_QUARANTINE==='1'&&env.VERCEL==='1'&&env.VERCEL_ENV==='production'&&dedicatedCessaoProject(env);
 }
 
 /** Explicitly scoped to the existing authorized staging project and one tenant. */
