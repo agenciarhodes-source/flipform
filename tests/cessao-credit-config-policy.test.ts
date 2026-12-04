@@ -37,3 +37,21 @@ test('dedicated database and deployment guard deny wrong hosts and missing setti
   assert.equal(dedicatedCessaoDatabaseAllowed({...env,DIRECT_URL:env.DIRECT_URL+'&channel_binding=require'}),true);
   assert.equal(dedicatedCessaoHttpAllowed({VERCEL:'1',VERCEL_ENV:'production',VERCEL_URL:'flipform-staging-abc123-agenciarhodes-2076s-projects.vercel.app'}),true);
 });
+
+test('hosted diagnostic is temporary, exact-path, isolated, and never relaxes other routes',async()=>{
+  const {hostedDiagnosticAllowed,CESSAO_HOSTED_DIAGNOSTIC}=await import('../lib/cessao-credit/hosted-diagnostic-policy');
+  const {stagingHttpRequestPermitted}=await import('../lib/operation-access/staging-perimeter');
+  const now=Date.now();
+  const diagnostic={...env,CESSAO_STAGING_HTTP_QUARANTINE:'1',PR629_BLOCK_EXTERNAL_EGRESS:'true',
+    CESSAO_DIAGNOSTIC_ENABLED:'1',CESSAO_DIAGNOSTIC_TOKEN_SHA256:'a'.repeat(64),
+    CESSAO_DIAGNOSTIC_EXPIRES_AT:new Date(now+30*60*1000).toISOString()};
+  assert.equal(hostedDiagnosticAllowed(diagnostic,now),true);
+  assert.equal(stagingHttpRequestPermitted(diagnostic,'GET',CESSAO_HOSTED_DIAGNOSTIC),true);
+  for(const [method,path] of [['POST',CESSAO_HOSTED_DIAGNOSTIC],['GET',CESSAO_HOSTED_DIAGNOSTIC+'/'],['GET','/login'],['POST','/api/auth/login'],['GET','/api/cron']]){
+    assert.equal(stagingHttpRequestPermitted(diagnostic,method!,path!),false);
+  }
+  for(const override of [{CESSAO_DIAGNOSTIC_ENABLED:'0'},{CESSAO_DIAGNOSTIC_TOKEN_SHA256:'bad'},{CESSAO_DIAGNOSTIC_EXPIRES_AT:new Date(now-1000).toISOString()},{CESSAO_DIAGNOSTIC_EXPIRES_AT:new Date(now+2*60*60*1000).toISOString()},{PR629_BLOCK_EXTERNAL_EGRESS:'false'},{CESSAO_STAGING_HTTP_QUARANTINE:'0'},{VERCEL_ENV:'preview'},{VERCEL_URL:'flipform-staging-abc123-agenciarhodes-2076s-projects.vercel.app'},{DATABASE_URL:env.DIRECT_URL}]){
+    assert.equal(hostedDiagnosticAllowed({...diagnostic,...override},now),false);
+    assert.equal(stagingHttpRequestPermitted({...diagnostic,...override},'GET',CESSAO_HOSTED_DIAGNOSTIC),false);
+  }
+});
