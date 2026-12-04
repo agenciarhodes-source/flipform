@@ -37,6 +37,36 @@ export function queryAdmissionBindingKey(b:QueryBinding,p:QueryOperatorProof,epo
   const s=b.scope;
   return hash(['binding',s.operation,s.runId,s.tenantId,s.actorId,s.credentialId,s.credentialVersion,s.issuedAtMs,s.expiresAtMs,b.recipientFingerprint,b.packetFingerprint,p.sessionVersion,p.mfaVerifiedAt,epoch]);
 }
+export function queryReleaseGrantReason(env:Env):string|null{
+  try{
+    const issuer=env.VERCEL_URL||'',worker=env.GOJUS_QUERY_WORKER_HOST||'';
+    const suffix='-agenciarhodes-2076s-projects.vercel.app';
+    const exact=(h:string,p:string)=>h.endsWith(suffix)&&new RegExp('^'+p+'-[a-z0-9]+$').test(h.slice(0,-suffix.length))&&!h.slice(0,-suffix.length).endsWith('-staging');
+    if(env.GOJUS_QUERY_RELEASE_KEYS_VERIFIED!=='1'||!exact(issuer,'flipform')||!exact(worker,'flip-browser'))return null;
+    const raw=env.GOJUS_QUERY_ISSUER_SIGNING_KEY||'',pub=env.GOJUS_QUERY_WORKER_PUBLIC_KEY||'';
+    if(!/^[A-Za-z0-9_-]{64}$/.test(raw)||!/^[A-Za-z0-9_-]{59}$/.test(pub))return null;
+    const der=Buffer.from(raw,'base64url'),workerDer=Buffer.from(pub,'base64url');
+    try{
+      if(der.length!==48||der.toString('base64url')!==raw||workerDer.length!==44||workerDer.toString('base64url')!==pub)return null;
+      const signer=createPrivateKey({key:der,format:'der',type:'pkcs8'});
+      const workerKey=createPublicKey({key:workerDer,format:'der',type:'spki'});
+      if(signer.asymmetricKeyType!=='ed25519'||workerKey.asymmetricKeyType!=='ed25519')return null;
+      const issuerPub=createPublicKey(signer).export({format:'der',type:'spki'}).toString('base64url');
+      if(issuerPub===pub||workerKey.export({format:'der',type:'spki'}).toString('base64url')!==pub)return null;
+      return 'gojus-query-release:v1:'+hash(['release',issuer,worker,issuerPub,pub]);
+    }finally{der.fill(0);}
+  }catch{return null;}
+}
+async function lockQueryRelease(tx:Tx,tenantId:string,env:Env,now:Date,expiry:Date){
+  if(env.GOJUS_QUERY_EXTERNAL_LOGIN_ENABLED!=='1')return; // existing offline suites only; HTTP runtime requires 1
+  const reason=queryReleaseGrantReason(env);
+  if(!reason)throw deny();
+  const rows=await tx.$queryRaw<Array<{id:string}>>`SELECT id FROM tenant_entitlement_grants
+    WHERE tenant_id=${tenantId} AND feature='gojus_robot' AND reason=${reason}
+      AND enabled=true AND revoked_at IS NULL AND starts_at<=${now} AND expires_at>=${expiry}
+      AND length(trim(approved_by))>0 FOR SHARE`;
+  if(rows.length!==1)throw deny();
+}
 function allowedConfig(env:Env,s:QueryScope){
   return env.GOJUS_QUERY_LOGIN_ADMISSION_ENABLED==='1'&&env.GOJUS_TRANSPORT_FIXTURE_ENABLED==='0'&&personalProductionConfig(env,s.tenantId);
 }
@@ -83,12 +113,16 @@ async function authorize(tx:Tx,s:QueryScope,p:QueryOperatorProof,env:Env){
   const now=await dbNow(tx);
   if(gate?.count!==1||gate.reset_at.getTime()<=now.getTime()||gate.reset_at.getTime()-now.getTime()>armMs||gate.reset_at.getTime()<s.expiresAtMs||gate.updated_at.getTime()>s.issuedAtMs)throw deny();
   await lockOperator(tx,s.tenantId,s.actorId,p);
+  const subscription=await tx.subscription.findFirst({where:{tenantId:s.tenantId},orderBy:[{createdAt:'desc'},{id:'desc'}],select:{status:true}});
+  if(subscription&&!['active','courtesy','trialing'].includes(subscription.status))throw deny();
   const grants=await tx.$queryRaw<Array<{feature:string}>>`
     SELECT feature FROM tenant_entitlement_grants WHERE tenant_id=${s.tenantId}
       AND feature IN ('gojus_robot','gojus_personal_accounts') AND enabled=true AND revoked_at IS NULL
+      AND reason NOT LIKE 'gojus-query-release:v1:%' AND reason<>'gojus-oidc-probe-v1'
       AND starts_at<=${now} AND expires_at>=${new Date(s.expiresAtMs)}
       AND length(trim(approved_by))>0 AND length(trim(reason))>0 FOR SHARE`;
   if(!['gojus_robot','gojus_personal_accounts'].every(f=>grants.some(g=>g.feature===f)))throw deny();
+  await lockQueryRelease(tx,s.tenantId,env,now,new Date(s.expiresAtMs));
   const slots=await tx.$queryRaw<Array<{id:string}>>`
     SELECT id FROM universal_connections WHERE tenant_id=${s.tenantId} AND provider_id='gojus_browser'
       AND auth_method='browser_login:ai_query:v1' AND enabled=false AND revoked_at IS NULL FOR SHARE`;
@@ -261,8 +295,10 @@ export async function changeQueryPilotGate(actor:GateActor,proof:QueryOperatorPr
         const expiry=new Date(now.getTime()+armMs);
         const grants=await tx.$queryRaw<Array<{feature:string}>>`SELECT feature FROM tenant_entitlement_grants
           WHERE tenant_id=${a.tenantId} AND feature IN ('gojus_robot','gojus_personal_accounts') AND enabled=true AND revoked_at IS NULL
+      AND reason NOT LIKE 'gojus-query-release:v1:%' AND reason<>'gojus-oidc-probe-v1'
           AND starts_at<=${now} AND expires_at>=${expiry} AND length(trim(approved_by))>0 AND length(trim(reason))>0 FOR SHARE`;
         if(!['gojus_robot','gojus_personal_accounts'].every(f=>grants.some(g=>g.feature===f)))throw deny();
+        await lockQueryRelease(tx,a.tenantId,env,now,expiry);
         const subscription=await tx.subscription.findFirst({where:{tenantId:a.tenantId},orderBy:[{createdAt:'desc'},{id:'desc'}],select:{status:true}});
         // Pilot is intentionally stricter than the normal application grace-period policy.
         if(subscription&&!['active','courtesy','trialing'].includes(subscription.status))throw deny();

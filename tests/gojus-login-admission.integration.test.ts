@@ -82,7 +82,7 @@ import {sealCredential} from '../lib/universal-connectors/vault';
 import {GOJUS_LOGIN_URL,queryVaultBinding} from '../lib/gojus/personal-account-rules';
 import {queryEnvelopeBinding} from '../workers/browser/query-login-envelope.mjs';
 import {createQueryWorkerChallenge,registerQueryWorker,openRegisteredQueryOnce,signQueryConsume} from '../workers/browser/query-worker-identity.mjs';
-import {reserveQueryAdmission,consumeQueryAdmission,queryAdmissionGateKey,queryAdmissionRunKey,queryAdmissionBindingKey,queryCredentialVersion,issueReservedQueryEnvelope,consumeRegisteredQueryEnvelope,queryPilotBudgetKeys,queryPreparationBudgetKeys,queryPreparationKey,prepareQueryPilotRun,changeQueryPilotGate,type QueryBinding} from '../lib/gojus/query-login-admission';
+import {reserveQueryAdmission,consumeQueryAdmission,queryAdmissionGateKey,queryAdmissionRunKey,queryAdmissionBindingKey,queryCredentialVersion,issueReservedQueryEnvelope,consumeRegisteredQueryEnvelope,queryPilotBudgetKeys,queryPreparationBudgetKeys,queryPreparationKey,prepareQueryPilotRun,changeQueryPilotGate,queryReleaseGrantReason,type QueryBinding} from '../lib/gojus/query-login-admission';
 
 test('query admission validates live operator, separate grants, credential version, binding, gate and replay in PostgreSQL',{skip:process.env.CI!=='true'},async()=>{
   disposableOnly();
@@ -177,7 +177,14 @@ test('query admission validates live operator, separate grants, credential versi
       touched.add(queryPreparationKey(result.scope,result.proof,epoch,result.request.issuerSignature));
       return result;
     };
+    const releaseEnv={...issuerEnv,GOJUS_QUERY_EXTERNAL_LOGIN_ENABLED:'1',GOJUS_QUERY_RELEASE_KEYS_VERIFIED:'1'};
+    const releaseReason=queryReleaseGrantReason(releaseEnv);
+    assert.ok(releaseReason);
+    assert.notEqual(queryReleaseGrantReason({...releaseEnv,VERCEL_URL:'flipform-other-agenciarhodes-2076s-projects.vercel.app'}),releaseReason);
+    assert.equal(await prepareQueryPilotRun(actor,proof,a,releaseEnv),null);
+    const releaseGrant=await a.tenantEntitlementGrant.create({data:{tenantId:tid,feature:'gojus_robot',reason:releaseReason,approvedBy:uid,enabled:true,startsAt:new Date(Date.now()-1000),expiresAt:new Date(Date.now()+900_000)}});
     const issued=await prepare();
+    await a.tenantEntitlementGrant.update({where:{id:releaseGrant.id},data:{revokedAt:new Date()}});
     assert.equal(issued.scope.credentialId,cid);
     assert.equal(issued.scope.credentialVersion,queryCredentialVersion(encrypted));
     assert.equal(await prepareQueryPilotRun(actor,proof,b,issuerEnv),null);
@@ -193,6 +200,7 @@ test('query admission validates live operator, separate grants, credential versi
     assert.equal(await issueReservedQueryEnvelope(issued.scope,proof,registration,a,{...issuerEnv,GOJUS_QUERY_VAULT_TRANSPORT_ENABLED:'0'}),null);
     assert.equal(await issueReservedQueryEnvelope(issued.scope,proof,registration,a,{...issuerEnv,GOJUS_PRODUCTION_VAULT_KEY_ID:'wrong-key'}),null);
     assert.equal(await a.rateLimitBucket.count({where:{keyHash:queryAdmissionRunKey(issued.scope)}}),0);
+    assert.equal(await issueReservedQueryEnvelope(issued.scope,proof,registration,a,releaseEnv),null);
     const packet=await issueReservedQueryEnvelope(issued.scope,proof,registration,a,issuerEnv);
     assert.ok(packet);
     const binding=queryEnvelopeBinding(packet) as QueryBinding;
