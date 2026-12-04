@@ -291,10 +291,10 @@ test('query OIDC verifies RSA signature and exact team, production project and d
   assert.equal(await verifyQueryReleaseOidc({...args,env:probeEnv,token:documentedToken}),false);
   assert.equal(await verifyQueryReleaseOidc({...args,env:{...probeEnv,GOJUS_QUERY_OIDC_PROBE_ENABLED:'0',GOJUS_QUERY_RELEASE_KEYS_VERIFIED:'1'},token:documentedToken}),true);
   assert.equal(await verifyQueryProbeOidc({...args,env:{...probeEnv,GOJUS_QUERY_VAULT_TRANSPORT_ENABLED:'1'},token:documentedToken}),false);
-  const config=queryProbeConfig(probeEnv,'issuer',probeEnv.VERCEL_URL);
+  const config=queryProbeConfig({...probeEnv,GOJUS_QUERY_PROBE_ISSUER_HOST:undefined},'issuer',probeEnv.VERCEL_URL);
   assert.ok(config);
   const packet=newQueryProbe(config,now);
-  const workerEnv={...probeEnv,VERCEL_URL:config.worker};
+  const workerEnv={...probeEnv,VERCEL_URL:config.worker,GOJUS_QUERY_PROBE_ISSUER_HOST:undefined,GOJUS_QUERY_PROBE_WORKER_HOST:undefined};
   const ownToken=token({project:'flipform',project_id:env.GOJUS_QUERY_OIDC_ISSUER_PROJECT_ID,deployment_id:undefined,sub:'owner:'+team+':project:flipform:environment:production'});
   let callbacks=0;
   const workerRequest=async(url,opts)=>{
@@ -309,11 +309,13 @@ test('query OIDC verifies RSA signature and exact team, production project and d
   const out=await queryProbeOutbound({config,packet,runtimeToken:ownToken,clock,request:async(url,opts)=>{
     assert.equal(url,'https://'+config.worker+QUERY_PROBE_PATH);
     const result=await queryProbeWorker({env:workerEnv,hostname:config.worker,peerToken:opts.headers['x-flip-gojus-oidc'],runtimeToken:documentedToken,packet:JSON.parse(opts.body),request:workerRequest,clock});
-    const r=new Response(JSON.stringify(result),{headers:{'content-type':'application/json'}});Object.defineProperty(r,'url',{value:url});return r;
+    const r=new Response(JSON.stringify(result),{headers:{'content-type':'application/json; charset=utf-8'}});Object.defineProperty(r,'url',{value:url});return r;
   }});
   assert.equal(out,true);assert.equal(callbacks,1);
   assert.equal(await queryProbeWorker({env:workerEnv,hostname:config.worker,peerToken:documentedToken,runtimeToken:documentedToken,packet,request:workerRequest,clock}),null);
   assert.equal(await queryProbeWorker({env:workerEnv,hostname:config.worker,peerToken:ownToken,runtimeToken:documentedToken,packet:{...packet,password:'invalid'},request:workerRequest,clock}),null);
+  assert.equal(callbacks,1);
+  assert.equal(await queryProbeWorker({env:workerEnv,hostname:config.worker,peerToken:ownToken,runtimeToken:documentedToken,packet:{...packet,issuer:'https://other.invalid'},request:workerRequest,clock}),null);
   assert.equal(callbacks,1);
 });
 
@@ -358,5 +360,6 @@ test('operational transport refuses disabled flags and staging without network o
   assert.equal(queryRuntimePerimeter({...enabled,GOJUS_QUERY_EXTERNAL_LOGIN_ENABLED:'0'},'issuer',enabled.VERCEL_URL,true),true);
   const mustNot=async()=>{assert.fail('must not call');};
   assert.equal(await dispatchQueryRun({env,prepared:{},request:mustNot}),null);
+  assert.equal(await dispatchQueryRun({env:{...enabled,GOJUS_QUERY_WORKER_HOST:'flip-browser-fixture-agenciarhodes-2076s-projects.vercel.app',VERCEL_OIDC_TOKEN:'build.token.fixture'},prepared:{},request:mustNot}),null);
   assert.equal(await handleQueryRun({env:{...env,VERCEL_URL:'flip-browser-staging-fixture-agenciarhodes-2076s-projects.vercel.app'},hostname:'flip-browser-staging-fixture-agenciarhodes-2076s-projects.vercel.app',peerToken:'invalid',body:{},createSandbox:mustNot,request:mustNot}),null);
 });

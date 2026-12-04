@@ -23,7 +23,7 @@ export const POST = withPermission('INTEGRATIONS_EDIT',async(req,session)=>{
     // Always try to close the database gate before contacting the worker, even if real flags are OFF.
     const gateClosed=await changeQueryPilotGate(actor,proof,'stop');
     if(!gateClosed)return json({ok:false,gateClosed:false,verificationRequired:true},503);
-    const result=await dispatchQueryStop({env:process.env});
+    const result=await dispatchQueryStop({env:process.env,runtimeToken:req.headers.get('x-vercel-oidc-token')});
     return json({ok:result?.ok===true,gateClosed,stopPassesOk:result?.ok===true,stopped:result?.stopped??0,verificationRequired:true},result?.ok===true?200:502);
   }catch{return json({ok:false,verificationRequired:true},503);}
 });
