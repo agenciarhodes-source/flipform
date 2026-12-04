@@ -479,12 +479,7 @@ jobs:
           NODE_OPTIONS=--conditions=react-server npx tsx --test tests/cessao-credit-sheet-sync.integration.test.ts | tee "$RUNNER_TEMP/cessao-http.tap"
           grep -q CESSAO_AUTHENTICATED_HTTP_OK "$RUNNER_TEMP/cessao-http.tap"
           grep -q CESSAO_HTTP_REVOCATION_OK "$RUNNER_TEMP/cessao-http.tap"
-          grep -Eq '^# skipped 0
-          sleep 10
-
-      - name: Run smoke test
-        run: npm run smoke:test
- "$RUNNER_TEMP/cessao-http.tap"
+          grep -Eq '^# skipped 0$' "$RUNNER_TEMP/cessao-http.tap"
 
       - name: Start server
         run: |
