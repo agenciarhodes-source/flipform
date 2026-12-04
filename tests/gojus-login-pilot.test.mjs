@@ -128,3 +128,59 @@ test('encrypted fixture binds immutable issuer, expiry, purpose, ciphertext, and
   assert.equal(validTransportReceipt(issuer,q,receipt),false);
   assert.equal(validTransportReceipt(issuer,p,{...receipt,externalLogin:true}),false);
 });
+
+import {generateKeyPairSync as envelopeKeyPair} from 'node:crypto';
+import {createQueryRecipient,sealQueryEnvelope,QUERY_ENVELOPE_TTL_MS,QUERY_LOGIN_URL} from '../workers/browser/query-login-envelope.mjs';
+const envelopeNow=1700000000000;
+const envelopeScope={operation:'ai_query_login',runId:'1'.repeat(32),tenantId:'qa-tenant',actorId:'qa-operator',credentialId:'qa-slot',credentialVersion:'2'.repeat(64),issuedAtMs:envelopeNow,expiresAtMs:envelopeNow+QUERY_ENVELOPE_TTL_MS};
+const envelopeLogin={email:'fixture@example.invalid',password:'synthetic-fixture-only'};
+function envelopeSetup(scope=envelopeScope,clock=()=>envelopeNow){
+  const signer=envelopeKeyPair('ed25519');
+  const recipient=createQueryRecipient({scope,verificationKey:signer.publicKey,clock});
+  const packet=sealQueryEnvelope({scope,recipientPublicKey:recipient.recipientPublicKey,signingKey:signer.privateKey,login:envelopeLogin,now:envelopeNow});
+  return {signer,recipient,packet};
+}
+test('query envelope is operation-bound and only opens after durable admission, once',async()=>{
+  const {recipient,packet}=envelopeSetup();
+  assert.equal(QUERY_LOGIN_URL,'https://sistema.gojus.com.br/user/login');
+  assert.equal(JSON.stringify(packet).includes(envelopeLogin.password),false);
+  let consumed=false,calls=0,buffer;
+  const consume=async binding=>{assert.equal(binding.scope.tenantId,envelopeScope.tenantId);assert.match(binding.packetFingerprint,/^[a-f0-9]{64}$/);assert.match(binding.recipientFingerprint,/^[a-f0-9]{64}$/);consumed=true;return true;};
+  const handle=async plain=>{assert.equal(consumed,true);assert.deepEqual(JSON.parse(plain.toString()),envelopeLogin);buffer=plain;calls++;};
+  const results=await Promise.all([recipient.openOnce(packet,consume,handle),recipient.openOnce(packet,consume,handle)]);
+  assert.equal(results.filter(Boolean).length,1);
+  assert.equal(calls,1);assert.ok(buffer.every(b=>b===0));
+  assert.equal(await recipient.openOnce(packet,consume,handle),false);
+});
+test('query envelope rejects forged signature, foreign recipient, scope/version and tampering before admission',async()=>{
+  const {recipient,packet,signer}=envelopeSetup(),other=envelopeSetup();
+  const forged=sealQueryEnvelope({scope:envelopeScope,recipientPublicKey:recipient.recipientPublicKey,signingKey:other.signer.privateKey,login:envelopeLogin,now:envelopeNow});
+  const wrongVersion=sealQueryEnvelope({scope:{...envelopeScope,credentialVersion:'3'.repeat(64)},recipientPublicKey:recipient.recipientPublicKey,signingKey:signer.privateKey,login:envelopeLogin,now:envelopeNow});
+  const wrongTenant=sealQueryEnvelope({scope:{...envelopeScope,tenantId:'another-qa'},recipientPublicKey:recipient.recipientPublicKey,signingKey:signer.privateKey,login:envelopeLogin,now:envelopeNow});
+  let consumes=0,handles=0;
+  const consume=async()=>{consumes++;return true;},handle=async()=>{handles++;};
+  for(const bad of [other.packet,forged,wrongVersion,wrongTenant,{...packet,tag:other.packet.tag},{...packet,ciphertext:other.packet.ciphertext},{...packet,scope:{...packet.scope,actorId:'other'}},{...packet,password:'unexpected'}]){
+    assert.equal(await recipient.openOnce(bad,consume,handle),false);
+  }
+  assert.equal(consumes,0);assert.equal(handles,0);
+  assert.throws(()=>sealQueryEnvelope({scope:{...envelopeScope,operation:'write'},recipientPublicKey:recipient.recipientPublicKey,signingKey:signer.privateKey,login:envelopeLogin,now:envelopeNow}));
+  assert.throws(()=>sealQueryEnvelope({scope:envelopeScope,recipientPublicKey:recipient.recipientPublicKey,signingKey:signer.privateKey,login:{...envelopeLogin,url:'https://evil.invalid'},now:envelopeNow}));
+});
+test('query recipient fails closed on revocation, failed persistence, expired ticket or handler error',async()=>{
+  const handle=async()=>{throw Error('should not reach handler');};
+  for(const consume of [async()=>false,async()=>{throw Error('db unavailable');},async()=>({ok:true})]){
+    const {recipient,packet}=envelopeSetup();
+    let handled=0;
+    assert.equal(await recipient.openOnce(packet,consume,async()=>{handled++;}),false);
+    assert.equal(handled,0);assert.equal(await recipient.openOnce(packet,async()=>true,handle),false);
+  }
+  let clock=envelopeNow;
+  const {recipient,packet}=envelopeSetup(envelopeScope,()=>clock);
+  let handled=0;
+  assert.equal(await recipient.openOnce(packet,async()=>{clock+=QUERY_ENVELOPE_TTL_MS;return true;},async()=>{handled++;}),false);
+  assert.equal(handled,0);
+  const fail=envelopeSetup();
+  let retained;
+  assert.equal(await fail.recipient.openOnce(fail.packet,async()=>true,async p=>{retained=p;throw Error('synthetic failure');}),false);
+  assert.ok(retained.every(b=>b===0));assert.equal(await fail.recipient.openOnce(fail.packet,async()=>true,handle),false);
+});
