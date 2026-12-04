@@ -1,6 +1,6 @@
 import 'server-only';
-import {createHash,createPrivateKey,createPublicKey} from 'node:crypto';
-import {verifyQueryWorkerRegistration,verifyQueryConsume,signQueryConsumedReceipt} from '@/workers/browser/query-worker-identity.mjs';
+import {createHash,createPrivateKey,createPublicKey,randomBytes} from 'node:crypto';
+import {createQueryWorkerChallenge,verifyQueryWorkerRegistration,verifyQueryConsume,signQueryConsumedReceipt} from '@/workers/browser/query-worker-identity.mjs';
 import {currentVaultKey,openCredential} from '@/lib/universal-connectors/vault';
 import {GOJUS_LOGIN_URL,queryVaultBinding} from './personal-account-rules';
 import {validatedLogin} from './login-rules';
@@ -27,6 +27,8 @@ const opts={isolationLevel:Prisma.TransactionIsolationLevel.ReadCommitted,maxWai
 // Dedicated namespace, independent of pilot and transport fixture. No implicit arming.
 export const queryAdmissionGateKey=(tenantId:string)=>hash(['gate',tenantId]);
 export const queryPilotBudgetKeys=(tenantId:string)=>({cooldown:hash(['pilot-cooldown',tenantId]),quota:hash(['pilot-quota',tenantId])});
+export const queryPreparationBudgetKeys=(tenantId:string)=>({cooldown:hash(['prepare-cooldown',tenantId]),quota:hash(['prepare-quota',tenantId])});
+export function queryPreparationKey(s:QueryScope,p:QueryOperatorProof,epoch:string,issuerSignature:string){return hash(['prepared',s.tenantId,s.runId,s.actorId,s.credentialId,s.credentialVersion,s.issuedAtMs,s.expiresAtMs,p.sessionVersion,p.mfaVerifiedAt,epoch,issuerSignature]);}
 export const queryAdmissionRunKey=(scope:QueryScope)=>hash(['run',scope.tenantId,scope.runId]);
 export function queryCredentialVersion(row:{keyId:string;ciphertext:string}){
   return hash(['credential-version',row.keyId,row.ciphertext]);
@@ -143,8 +145,8 @@ export async function consumeQueryAdmission(b:QueryBinding,p:QueryOperatorProof,
 
 // Charge successful envelope reservations only. No memory fallback, no refund after commit.
 // Future orchestrator must also cap VM creation BEFORE provisioning the runtime.
-async function chargeQueryPilot(tx:Tx,tenantId:string,now:Date){
-  const k=queryPilotBudgetKeys(tenantId);
+async function chargeQueryPilot(tx:Tx,tenantId:string,now:Date,preparation=false){
+  const k=preparation?queryPreparationBudgetKeys(tenantId):queryPilotBudgetKeys(tenantId);
   for(const [key,limit,window] of [[k.cooldown,1,QUERY_PILOT_COOLDOWN_MS],[k.quota,QUERY_PILOT_DAILY_LIMIT,dayMs]] as const){
     const result=await tx.$queryRaw<Array<{count:number}>>`
       INSERT INTO rate_limit_buckets(key_hash,count,reset_at,updated_at)
@@ -175,10 +177,16 @@ export async function issueReservedQueryEnvelope(scope:QueryScope,proof:QueryOpe
       if(der.length!==48||der.toString('base64url')!==raw)return null;
       const signer=createPrivateKey({key:der,format:'der',type:'pkcs8'});
       if(signer.asymmetricKeyType!=='ed25519')return null;
-      const recipientPublicKey=verifyQueryWorkerRegistration({registration,scope:s,issuerHost:env.VERCEL_URL,workerHost:env.GOJUS_QUERY_WORKER_HOST,issuerKey:createPublicKey(signer),workerPublicKey:env.GOJUS_QUERY_WORKER_PUBLIC_KEY});
+      const r=structuredClone(registration);
+      const recipientPublicKey=verifyQueryWorkerRegistration({registration:r,scope:s,issuerHost:env.VERCEL_URL,workerHost:env.GOJUS_QUERY_WORKER_HOST,issuerKey:createPublicKey(signer),workerPublicKey:env.GOJUS_QUERY_WORKER_PUBLIC_KEY});
       if(!recipientPublicKey)return null;
       return await db.$transaction(async tx=>{
         const {now,epoch,credential}=await authorize(tx,s,p,env);
+        const signature=(r as {issuerSignature:string}).issuerSignature;
+        const prepared=await tx.$queryRaw<Array<{count:number}>>`UPDATE rate_limit_buckets SET count=1,updated_at=clock_timestamp()
+          WHERE key_hash=${queryPreparationKey(s,p,epoch,signature)} AND count=0 AND reset_at=${new Date(s.expiresAtMs)}
+          AND reset_at>clock_timestamp() RETURNING count`;
+        if(prepared.length!==1)throw deny();
         await chargeQueryPilot(tx,s.tenantId,now);
         // Authorize and lock the exact query slot before decrypting. No per-member slot fallback.
         const vaultKey=currentVaultKey({UNIVERSAL_CONNECT_VAULT_KEY:env.GOJUS_PRODUCTION_VAULT_KEY,UNIVERSAL_CONNECT_VAULT_KEY_ID:env.GOJUS_PRODUCTION_VAULT_KEY_ID});
@@ -268,4 +276,43 @@ export async function changeQueryPilotGate(actor:GateActor,proof:QueryOperatorPr
     },opts);
     return true;
   }catch{return false;}
+}
+
+
+// Server-internal preflight. The caller must supply a verified session, never request body identity.
+// The preparation budget is charged before any worker contact, including failed later attempts.
+export async function prepareQueryPilotRun(actor:GateActor,proof:QueryOperatorProof,db:Db=prisma,env:Env=process.env){
+  try{
+    const a={...actor},p={...proof};
+    if(!gatePerimeter(env,a)||!freshProof(p,Date.now())||!personalProductionConfig(env,a.tenantId)||
+      env.GOJUS_QUERY_LOGIN_ADMISSION_ENABLED!=='1'||env.GOJUS_TRANSPORT_FIXTURE_ENABLED!=='0'||
+      env.GOJUS_QUERY_VAULT_TRANSPORT_ENABLED!=='1'||env.GOJUS_QUERY_WORKER_IDENTITY_ENABLED!=='1')return null;
+    const raw=env.GOJUS_QUERY_ISSUER_SIGNING_KEY||'';
+    const workerHost=env.GOJUS_QUERY_WORKER_HOST||'',issuerHost=env.VERCEL_URL||'';
+    if(!/^[A-Za-z0-9_-]{64}$/.test(raw)||!env.GOJUS_QUERY_WORKER_PUBLIC_KEY)return null;
+    const der=Buffer.from(raw,'base64url');
+    try{
+      if(der.length!==48||der.toString('base64url')!==raw)return null;
+      const signer=createPrivateKey({key:der,format:'der',type:'pkcs8'});
+      if(signer.asymmetricKeyType!=='ed25519')return null;
+      return await db.$transaction(async tx=>{
+        const tenant=await tx.$queryRaw<Array<{id:string}>>`SELECT id FROM tenants WHERE id=${a.tenantId} AND status='active' FOR UPDATE`;
+        if(tenant.length!==1)throw deny();
+        const slots=await tx.universalConnection.findMany({where:{tenantId:a.tenantId,providerId:'gojus_browser',authMethod:'browser_login:ai_query:v1',enabled:false,revokedAt:null},select:{id:true,credential:{select:{keyId:true,ciphertext:true}}},take:2});
+        if(slots.length!==1||!slots[0]?.credential)throw deny();
+        const start=await dbNow(tx);
+        const scope:QueryScope={operation:'ai_query_login',runId:randomBytes(16).toString('hex'),tenantId:a.tenantId,actorId:a.actorId,credentialId:slots[0].id,credentialVersion:queryCredentialVersion(slots[0].credential),issuedAtMs:start.getTime(),expiresAtMs:start.getTime()+ttl};
+        const {now,epoch}=await authorize(tx,scope,p,env);
+        const subscription=await tx.subscription.findFirst({where:{tenantId:a.tenantId},orderBy:[{createdAt:'desc'},{id:'desc'}],select:{status:true}});
+        if(subscription&&!['active','courtesy','trialing'].includes(subscription.status))throw deny();
+        await chargeQueryPilot(tx,a.tenantId,now,true);
+        const request=createQueryWorkerChallenge({scope,issuerHost,workerHost,signingKey:signer,now:now.getTime()});
+        const key=queryPreparationKey(scope,p,epoch,request.issuerSignature);
+        await tx.rateLimitBucket.create({data:{keyHash:key,count:0,resetAt:new Date(scope.expiresAtMs),updatedAt:now}});
+        await tx.auditLog.create({data:{tenantId:a.tenantId,userId:a.actorId,entityType:'gojus_query_run',entityId:scope.runId,action:'gojus.query_run.prepared'}});
+        if(!validScope(scope,p,(await dbNow(tx)).getTime()))throw deny();
+        return {scope,proof:p,request};
+      },opts);
+    }finally{der.fill(0);}
+  }catch{return null;}
 }
