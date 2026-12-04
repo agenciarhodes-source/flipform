@@ -91,7 +91,7 @@ export async function loadQaOperationScope(tx: Prisma.TransactionClient, identit
       orderBy: [{ connectedAt: 'asc' }, { id: 'asc' }], select: { id: true },
     }),
   ]);
-  if (!tenant || !/^cc02-qa-[a-z0-9-]+$/.test(tenant.slug) || tenant.status !== 'active') return null;
+  if (!tenant || !/^cc0[23]-qa-[a-z0-9-]+$/.test(tenant.slug) || tenant.status !== 'active') return null;
   const scope = scopeFromStored(identity, {
     membership: membership ? { ...membership, restriction: membership.operationRestriction } : null,
     config, legacyNumberId: legacy?.id ?? null,
