@@ -1,6 +1,6 @@
 import 'server-only';
 import {createHash,createPrivateKey,createPublicKey} from 'node:crypto';
-import {verifyQueryWorkerRegistration} from '@/workers/browser/query-worker-identity.mjs';
+import {verifyQueryWorkerRegistration,verifyQueryConsume,signQueryConsumedReceipt} from '@/workers/browser/query-worker-identity.mjs';
 import {currentVaultKey,openCredential} from '@/lib/universal-connectors/vault';
 import {GOJUS_LOGIN_URL,queryVaultBinding} from './personal-account-rules';
 import {validatedLogin} from './login-rules';
@@ -165,6 +165,32 @@ export async function issueReservedQueryEnvelope(scope:QueryScope,proof:QueryOpe
           return packet;
         }finally{vaultKey.bytes.fill(0);}
       },opts);
+    }finally{der.fill(0);}
+  }catch{return null;}
+}
+
+
+// Server-internal adapter. Only trusted server-side orchestration may supply scope/proof.
+// Network OIDC admission and verified session provenance remain mandatory before exposing a route.
+export async function consumeRegisteredQueryEnvelope(scope:QueryScope,proof:QueryOperatorProof,registration:unknown,claim:unknown,db:Db=prisma,env:Env=process.env){
+  try{
+    const s={...scope},p={...proof};
+    if(env.GOJUS_QUERY_VAULT_TRANSPORT_ENABLED!=='1'||env.GOJUS_QUERY_WORKER_IDENTITY_ENABLED!=='1'||
+       !allowedConfig(env,s)||!validScope(s,p,Date.now()))return null;
+    const raw=env.GOJUS_QUERY_ISSUER_SIGNING_KEY||'';
+    if(!/^[A-Za-z0-9_-]{64}$/.test(raw))return null;
+    const der=Buffer.from(raw,'base64url');
+    try{
+      if(der.length!==48||der.toString('base64url')!==raw)return null;
+      const signer=createPrivateKey({key:der,format:'der',type:'pkcs8'});
+      if(signer.asymmetricKeyType!=='ed25519')return null;
+      // Clone JSON-like inputs so later caller mutation cannot change the signed binding.
+      const r=structuredClone(registration),c=structuredClone(claim);
+      if(!verifyQueryConsume({registration:r,claim:c,scope:s,issuerHost:env.VERCEL_URL,workerHost:env.GOJUS_QUERY_WORKER_HOST,issuerKey:createPublicKey(signer),workerPublicKey:env.GOJUS_QUERY_WORKER_PUBLIC_KEY}))return null;
+      const verified=c as {binding:QueryBinding;workerSignature:string};
+      if(!await consumeQueryAdmission(verified.binding,p,db,env))return null;
+      // Fail closed if the ticket expires after the database commit. It stays consumed.
+      return signQueryConsumedReceipt({registration:r,claim:verified,signingKey:signer});
     }finally{der.fill(0);}
   }catch{return null;}
 }

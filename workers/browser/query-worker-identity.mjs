@@ -1,5 +1,5 @@
-import {createPublicKey,randomBytes,sign,verify} from 'node:crypto';
-import {createQueryRecipient} from './query-login-envelope.mjs';
+import {createHash,createPublicKey,randomBytes,sign,verify} from 'node:crypto';
+import {createQueryRecipient,queryEnvelopeBinding} from './query-login-envelope.mjs';
 
 // Offline identity protocol. Hosts are pinned by server configuration, not derived from requests.
 // Actual Vercel Trusted Sources/OIDC admission must be added at the network boundary.
@@ -74,4 +74,56 @@ export function verifyQueryWorkerRegistration({registration,scope,issuerHost,wor
     if(!verify(null,registrationBytes(c,issuerSignature,recipientPublicKey,now),workerKey,decode(workerSignature,64)))return null;
     return recipientPublicKey;
   }catch{return null;}
+}
+
+
+// Consume authorization is a distinct signed message, not a bearer or an unsigned boolean.
+function consumeBytes(registration,binding,now){
+  if(!keys(binding,'packetFingerprint,recipientFingerprint,scope')||
+    ![binding.packetFingerprint,binding.recipientFingerprint].every(v=>typeof v==='string'&&hex64.test(v))||
+    JSON.stringify(scopeFields(registration.challenge.scope,now))!==JSON.stringify(scopeFields(binding.scope,now))||
+    createHash('sha256').update(decode(registration.recipientPublicKey,44)).digest('hex')!==binding.recipientFingerprint)throw deny();
+  const r=registration;
+  return Buffer.from(JSON.stringify(['gojus-query-identity:v1','consume',registrationBytes(r.challenge,r.issuerSignature,r.recipientPublicKey,now).toString('base64url'),r.workerSignature,binding.recipientFingerprint,binding.packetFingerprint]));
+}
+function receiptBytes(registration,binding,workerSignature,now){
+  decode(workerSignature,64);
+  return Buffer.from(JSON.stringify(['gojus-query-identity:v1','consumed',consumeBytes(registration,binding,now).toString('base64url'),workerSignature]));
+}
+export function signQueryConsume({registration,binding,workerSigningKey,now=Date.now()}){
+  if(workerSigningKey.type!=='private'||workerSigningKey.asymmetricKeyType!=='ed25519')throw deny();
+  return {binding,workerSignature:sign(null,consumeBytes(registration,binding,now),workerSigningKey).toString('base64url')};
+}
+export function verifyQueryConsume({registration,claim,scope,issuerHost,workerHost,issuerKey,workerPublicKey,now=Date.now()}){
+  try{
+    if(!keys(claim,'binding,workerSignature')||!verifyQueryWorkerRegistration({registration,scope,issuerHost,workerHost,issuerKey,workerPublicKey,now}))return false;
+    return verify(null,consumeBytes(registration,claim.binding,now),pub(workerPublicKey,'ed25519'),decode(claim.workerSignature,64));
+  }catch{return false;}
+}
+// Called only after the database commits successful one-use consumption.
+export function signQueryConsumedReceipt({registration,claim,signingKey,now=Date.now()}){
+  if(signingKey.type!=='private'||signingKey.asymmetricKeyType!=='ed25519')throw deny();
+  return {signature:sign(null,receiptBytes(registration,claim.binding,claim.workerSignature,now),signingKey).toString('base64url')};
+}
+export function verifyQueryConsumedReceipt({registration,claim,receipt,issuerKey,now=Date.now()}){
+  try{
+    return keys(receipt,'signature')&&issuerKey.type==='public'&&issuerKey.asymmetricKeyType==='ed25519'&&
+      verify(null,receiptBytes(registration,claim.binding,claim.workerSignature,now),issuerKey,decode(receipt.signature,64));
+  }catch{return false;}
+}
+// Caller supplies an authenticated transport adapter, not a public URL or raw boolean.
+// No external IO or Chromium is introduced by this module.
+export async function openRegisteredQueryOnce({registered,packet,issuerKey,workerSigningKey,requestConsume,handle,clock=Date.now}){
+  try{
+    if(typeof requestConsume!=='function'||typeof handle!=='function')return false;
+    const {recipient,registration}=registered;
+    different(issuerKey,workerSigningKey);
+    const expected=queryEnvelopeBinding(packet,clock());
+    return await recipient.openOnce(packet,async binding=>{
+      if(binding.recipientFingerprint!==expected.recipientFingerprint||binding.packetFingerprint!==expected.packetFingerprint)return false;
+      const claim=signQueryConsume({registration,binding,workerSigningKey,now:clock()});
+      const receipt=await requestConsume(registration,claim);
+      return verifyQueryConsumedReceipt({registration,claim,receipt,issuerKey,now:clock()});
+    },handle);
+  }catch{return false;}
 }

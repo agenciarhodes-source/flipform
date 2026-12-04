@@ -203,3 +203,40 @@ test('query worker identity authenticates both parties and binds generated recip
   assert.throws(()=>registerQueryWorker({...workerArgs,request:{...request,challenge:{...request.challenge,nonce:'c'.repeat(32)}}}));
   assert.throws(()=>createQueryWorkerChallenge({scope,issuerHost:'flipform-staging-test-agenciarhodes-2076s-projects.vercel.app',workerHost,signingKey:issuer.privateKey,now:envelopeNow}));
 });
+
+
+import {signQueryConsume,verifyQueryConsume,signQueryConsumedReceipt,verifyQueryConsumedReceipt,openRegisteredQueryOnce} from '../workers/browser/query-worker-identity.mjs';
+import {queryEnvelopeBinding} from '../workers/browser/query-login-envelope.mjs';
+test('signed query consumption rejects unsigned, forged, cross-run and expired receipts',async()=>{
+  const issuer=envelopeKeyPair('ed25519'),worker=envelopeKeyPair('ed25519'),foreign=envelopeKeyPair('ed25519');
+  const issuerHost='flipform-fixture-agenciarhodes-2076s-projects.vercel.app',workerHost='flip-browser-fixture-agenciarhodes-2076s-projects.vercel.app';
+  const scope=envelopeScope,clock=()=>envelopeNow;
+  function setup(){
+    const registered=registerQueryWorker({request:createQueryWorkerChallenge({scope,issuerHost,workerHost,signingKey:issuer.privateKey,now:clock()}),issuerHost,workerHost,issuerKey:issuer.publicKey,workerSigningKey:worker.privateKey,clock});
+    const packet=sealQueryEnvelope({scope,recipientPublicKey:registered.recipient.recipientPublicKey,signingKey:issuer.privateKey,login:envelopeLogin,now:clock()});
+    return {registered,packet,registration:registered.registration,binding:queryEnvelopeBinding(packet,clock())};
+  }
+  const x=setup(),y=setup();
+  const claim=signQueryConsume({registration:x.registration,binding:x.binding,workerSigningKey:worker.privateKey,now:clock()});
+  const args={registration:x.registration,claim,scope,issuerHost,workerHost,issuerKey:issuer.publicKey,workerPublicKey:worker.publicKey.export({format:'der',type:'spki'}).toString('base64url'),now:clock()};
+  assert.equal(verifyQueryConsume(args),true);
+  assert.equal(verifyQueryConsume({...args,registration:y.registration}),false);
+  assert.equal(verifyQueryConsume({...args,claim:{...claim,binding:{...claim.binding,packetFingerprint:'a'.repeat(64)}}}),false);
+  const forged=signQueryConsume({registration:x.registration,binding:x.binding,workerSigningKey:foreign.privateKey,now:clock()});
+  assert.equal(verifyQueryConsume({...args,claim:forged}),false);
+  const receipt=signQueryConsumedReceipt({registration:x.registration,claim,signingKey:issuer.privateKey,now:clock()});
+  const receiptArgs={registration:x.registration,claim,receipt,issuerKey:issuer.publicKey,now:clock()};
+  assert.equal(verifyQueryConsumedReceipt(receiptArgs),true);
+  for(const patch of [{receipt:true},{receipt:{...receipt,ok:true}},{receipt:signQueryConsumedReceipt({registration:x.registration,claim,signingKey:foreign.privateKey,now:clock()})},{claim:forged},{now:envelopeNow+QUERY_ENVELOPE_TTL_MS}])assert.equal(verifyQueryConsumedReceipt({...receiptArgs,...patch}),false);
+  let handled=0;
+  const handle=async plain=>{assert.deepEqual(JSON.parse(plain.toString()),envelopeLogin);handled++;};
+  const options={issuerKey:issuer.publicKey,workerSigningKey:worker.privateKey,handle,clock};
+  for(const requestConsume of [async()=>true,async()=>receipt,async()=>{throw Error('unavailable');}]){
+    const z=setup();
+    assert.equal(await openRegisteredQueryOnce({...options,registered:z.registered,packet:z.packet,requestConsume}),false);
+  }
+  assert.equal(handled,0);
+  assert.equal(await openRegisteredQueryOnce({...options,registered:x.registered,packet:x.packet,requestConsume:async(registration,c)=>signQueryConsumedReceipt({registration,claim:c,signingKey:issuer.privateKey,now:clock()})}),true);
+  assert.equal(handled,1);
+  assert.equal(await openRegisteredQueryOnce({...options,registered:x.registered,packet:x.packet,requestConsume:async()=>receipt}),false);
+});
