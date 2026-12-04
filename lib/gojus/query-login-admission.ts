@@ -16,6 +16,8 @@ type Env=Readonly<Record<string,string|undefined>>;
 type Db=Pick<PrismaClient,'$transaction'>;
 type Tx=Prisma.TransactionClient;
 const ttl=20_000,armMs=900_000,mfaAge=300;
+export const QUERY_PILOT_COOLDOWN_MS=120_000,QUERY_PILOT_DAILY_LIMIT=5;
+const dayMs=86_400_000;
 const hex32=/^[a-f0-9]{32}$/,hex64=/^[a-f0-9]{64}$/,id=/^[A-Za-z0-9_-]{1,128}$/;
 const hash=(parts:unknown[])=>createHash('sha256').update(JSON.stringify(['gojus-query-admission:v1',...parts])).digest('hex');
 const deny=()=>new Error('Query admission unavailable');
@@ -24,6 +26,7 @@ const opts={isolationLevel:Prisma.TransactionIsolationLevel.ReadCommitted,maxWai
 
 // Dedicated namespace, independent of pilot and transport fixture. No implicit arming.
 export const queryAdmissionGateKey=(tenantId:string)=>hash(['gate',tenantId]);
+export const queryPilotBudgetKeys=(tenantId:string)=>({cooldown:hash(['pilot-cooldown',tenantId]),quota:hash(['pilot-quota',tenantId])});
 export const queryAdmissionRunKey=(scope:QueryScope)=>hash(['run',scope.tenantId,scope.runId]);
 export function queryCredentialVersion(row:{keyId:string;ciphertext:string}){
   return hash(['credential-version',row.keyId,row.ciphertext]);
@@ -52,6 +55,20 @@ async function dbNow(tx:Tx){
   if(!rows[0]?.now)throw deny();
   return rows[0].now;
 }
+async function lockOperator(tx:Tx,tenantId:string,actorId:string,p:QueryOperatorProof){
+  // An explicit, current developer grant, active allowlist and membership, MFA, session version.
+  const operators=await tx.$queryRaw<Array<{id:string}>>`
+    SELECT u.id FROM users u JOIN tenant_users m ON m.user_id=u.id AND m.tenant_id=${tenantId}
+    JOIN developer_tenant_grants d ON d.user_id=u.id AND d.tenant_id=m.tenant_id
+    JOIN allowed_users a ON a.email=u.email AND a.tenant_id=m.tenant_id
+    WHERE u.id=${actorId} AND u.session_version=${p.sessionVersion} AND u.mfa_enabled_at IS NOT NULL
+      AND m.status='active' AND d.revoked_at IS NULL AND a.active=true AND a.status='active'
+    FOR SHARE OF u,m,d,a`;
+  if(operators.length!==1)throw deny();
+}
+function freshProof(p:QueryOperatorProof,now:number){
+  return keys(p,'mfaVerifiedAt,sessionVersion')&&Number.isSafeInteger(p.sessionVersion)&&p.sessionVersion>=0&&Number.isSafeInteger(p.mfaVerifiedAt)&&p.mfaVerifiedAt>0&&p.mfaVerifiedAt<=Math.floor(now/1000)&&Math.floor(now/1000)-p.mfaVerifiedAt<mfaAge;
+}
 // Locks the tenant (also used by vault mutations) and current authorization rows.
 // Callers must supply trusted, server-derived bindings only, never data directly from a browser/AI.
 async function authorize(tx:Tx,s:QueryScope,p:QueryOperatorProof,env:Env){
@@ -63,15 +80,7 @@ async function authorize(tx:Tx,s:QueryScope,p:QueryOperatorProof,env:Env){
   const gate=gates[0];
   const now=await dbNow(tx);
   if(gate?.count!==1||gate.reset_at.getTime()<=now.getTime()||gate.reset_at.getTime()-now.getTime()>armMs||gate.reset_at.getTime()<s.expiresAtMs||gate.updated_at.getTime()>s.issuedAtMs)throw deny();
-  // An explicit, current developer grant, active allowlist and membership, MFA, session version.
-  const operators=await tx.$queryRaw<Array<{id:string}>>`
-    SELECT u.id FROM users u JOIN tenant_users m ON m.user_id=u.id AND m.tenant_id=${s.tenantId}
-    JOIN developer_tenant_grants d ON d.user_id=u.id AND d.tenant_id=m.tenant_id
-    JOIN allowed_users a ON a.email=u.email AND a.tenant_id=m.tenant_id
-    WHERE u.id=${s.actorId} AND u.session_version=${p.sessionVersion} AND u.mfa_enabled_at IS NOT NULL
-      AND m.status='active' AND d.revoked_at IS NULL AND a.active=true AND a.status='active'
-    FOR SHARE OF u,m,d,a`;
-  if(operators.length!==1)throw deny();
+  await lockOperator(tx,s.tenantId,s.actorId,p);
   const grants=await tx.$queryRaw<Array<{feature:string}>>`
     SELECT feature FROM tenant_entitlement_grants WHERE tenant_id=${s.tenantId}
       AND feature IN ('gojus_robot','gojus_personal_accounts') AND enabled=true AND revoked_at IS NULL
@@ -132,6 +141,24 @@ export async function consumeQueryAdmission(b:QueryBinding,p:QueryOperatorProof,
 }
 
 
+// Charge successful envelope reservations only. No memory fallback, no refund after commit.
+// Future orchestrator must also cap VM creation BEFORE provisioning the runtime.
+async function chargeQueryPilot(tx:Tx,tenantId:string,now:Date){
+  const k=queryPilotBudgetKeys(tenantId);
+  for(const [key,limit,window] of [[k.cooldown,1,QUERY_PILOT_COOLDOWN_MS],[k.quota,QUERY_PILOT_DAILY_LIMIT,dayMs]] as const){
+    const result=await tx.$queryRaw<Array<{count:number}>>`
+      INSERT INTO rate_limit_buckets(key_hash,count,reset_at,updated_at)
+      VALUES(${key},1,${new Date(now.getTime()+window)},${now})
+      ON CONFLICT(key_hash) DO UPDATE SET
+        count=CASE WHEN rate_limit_buckets.reset_at<=${now} THEN 1 ELSE rate_limit_buckets.count+1 END,
+        reset_at=CASE WHEN rate_limit_buckets.reset_at<=${now} THEN EXCLUDED.reset_at ELSE rate_limit_buckets.reset_at END,
+        updated_at=${now}
+      WHERE rate_limit_buckets.reset_at<=${now} OR rate_limit_buckets.count<${limit}
+      RETURNING count`;
+    if(result.length!==1)throw deny();
+  }
+}
+
 // Internal issuer only. The future orchestrator must enforce network identity and challenge provenance,
 // establish scope/proof from the verified server session, and enforce billing and cost policy.
 // No public route, worker network call, or automatic credential retrieval is introduced here.
@@ -152,6 +179,7 @@ export async function issueReservedQueryEnvelope(scope:QueryScope,proof:QueryOpe
       if(!recipientPublicKey)return null;
       return await db.$transaction(async tx=>{
         const {now,epoch,credential}=await authorize(tx,s,p,env);
+        await chargeQueryPilot(tx,s.tenantId,now);
         // Authorize and lock the exact query slot before decrypting. No per-member slot fallback.
         const vaultKey=currentVaultKey({UNIVERSAL_CONNECT_VAULT_KEY:env.GOJUS_PRODUCTION_VAULT_KEY,UNIVERSAL_CONNECT_VAULT_KEY_ID:env.GOJUS_PRODUCTION_VAULT_KEY_ID});
         try{
@@ -193,4 +221,51 @@ export async function consumeRegisteredQueryEnvelope(scope:QueryScope,proof:Quer
       return signQueryConsumedReceipt({registration:r,claim:verified,signingKey:signer});
     }finally{der.fill(0);}
   }catch{return null;}
+}
+
+
+// Internal gate management. This is NOT a public endpoint or a VM stop.
+// Caller must derive the actor and MFA proof from the verified server session, and obtain
+// explicit operator approval. Stop is available even when execution flags are disabled.
+type GateActor={tenantId:string;actorId:string};
+function gatePerimeter(env:Env,actor:GateActor){
+  return typeof actor.tenantId==='string'&&id.test(actor.tenantId)&&typeof actor.actorId==='string'&&id.test(actor.actorId)&&
+    env.VERCEL==='1'&&env.VERCEL_ENV==='production'&&/^flipform-[a-z0-9]+-agenciarhodes-2076s-projects\.vercel\.app$/.test(env.VERCEL_URL||'')&&
+    env.GOJUS_PERSONAL_ACCOUNTS_PRODUCTION_TENANT_ID===actor.tenantId;
+}
+export async function changeQueryPilotGate(actor:GateActor,proof:QueryOperatorProof,action:'arm'|'stop',db:Db=prisma,env:Env=process.env):Promise<boolean>{
+  try{
+    if(!gatePerimeter(env,actor)||!freshProof(proof,Date.now())||!['arm','stop'].includes(action))return false;
+    const a={...actor},p={...proof};
+    if(action==='arm'&&(!personalProductionConfig(env,a.tenantId)||env.GOJUS_QUERY_LOGIN_ADMISSION_ENABLED!=='1'||
+      env.GOJUS_TRANSPORT_FIXTURE_ENABLED!=='0'||env.GOJUS_QUERY_VAULT_TRANSPORT_ENABLED!=='1'||env.GOJUS_QUERY_WORKER_IDENTITY_ENABLED!=='1'))return false;
+    await db.$transaction(async tx=>{
+      const tenant=await tx.$queryRaw<Array<{status:string}>>`SELECT status::text AS status FROM tenants WHERE id=${a.tenantId} FOR UPDATE`;
+      if(tenant.length!==1||(action==='arm'&&tenant[0]?.status!=='active'))throw deny();
+      // Match admission lock ordering: tenant, gate, operator, then entitlement.
+      const gates=await tx.$queryRaw<Array<{count:number;reset_at:Date;updated_at:Date}>>`SELECT count,reset_at,updated_at FROM rate_limit_buckets WHERE key_hash=${queryAdmissionGateKey(a.tenantId)} FOR UPDATE`;
+      await lockOperator(tx,a.tenantId,a.actorId,p);
+      const now=await dbNow(tx);
+      if(!freshProof(p,now.getTime()))throw deny();
+      if(action==='arm'){
+        // Do not extend an existing open window or overwrite an active authorization.
+        if(gates[0]?.count===1&&gates[0].reset_at.getTime()>now.getTime())throw deny();
+        const expiry=new Date(now.getTime()+armMs);
+        const grants=await tx.$queryRaw<Array<{feature:string}>>`SELECT feature FROM tenant_entitlement_grants
+          WHERE tenant_id=${a.tenantId} AND feature IN ('gojus_robot','gojus_personal_accounts') AND enabled=true AND revoked_at IS NULL
+          AND starts_at<=${now} AND expires_at>=${expiry} AND length(trim(approved_by))>0 AND length(trim(reason))>0 FOR SHARE`;
+        if(!['gojus_robot','gojus_personal_accounts'].every(f=>grants.some(g=>g.feature===f)))throw deny();
+        const subscription=await tx.subscription.findFirst({where:{tenantId:a.tenantId},orderBy:[{createdAt:'desc'},{id:'desc'}],select:{status:true}});
+        // Pilot is intentionally stricter than the normal application grace-period policy.
+        if(subscription&&!['active','courtesy','trialing'].includes(subscription.status))throw deny();
+      }
+      // Epoch must strictly advance even when stop and arm are called within a millisecond.
+      const epoch=new Date(Math.max(now.getTime(),(gates[0]?.updated_at.getTime()??0)+1));
+      const expiry=action==='arm'?new Date(now.getTime()+armMs):now;
+      const count=action==='arm'?1:0;
+      await tx.rateLimitBucket.upsert({where:{keyHash:queryAdmissionGateKey(a.tenantId)},create:{keyHash:queryAdmissionGateKey(a.tenantId),count,resetAt:expiry,updatedAt:epoch},update:{count,resetAt:expiry,updatedAt:epoch}});
+      await tx.auditLog.create({data:{tenantId:a.tenantId,userId:a.actorId,entityType:'gojus_query_gate',entityId:a.tenantId,action:action==='arm'?'gojus.query_gate.armed':'gojus.query_gate.stopped'}});
+    },opts);
+    return true;
+  }catch{return false;}
 }
