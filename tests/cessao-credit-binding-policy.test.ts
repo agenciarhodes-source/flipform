@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {bindingDraftAllowed,parseBindingDraft,eligibleDraftNumber,CESSAO_STAGES} from '../lib/cessao-credit/binding-policy';
-const tenant='12345678-1234-1234-1234-123456789abc';
-const env={VERCEL:'1',VERCEL_ENV:'production',VERCEL_URL:'flipform-staging-abc123-agenciarhodes-2076s-projects.vercel.app',CESSAO_CONFIG_STAGING_ENABLED:'1',CESSAO_CONFIG_STAGING_TENANT_ID:tenant,CESSAO_BINDING_DRAFT_ENABLED:'1'};
+const tenant='77d013d1-d7f2-4ee8-b311-d6efed740002';
+const env={CESSAO_DEDICATED_STAGING:'1',DATABASE_URL:'postgresql://dummy:dummy@ep-green-glitter-bct9khsa-pooler.c-16.us-east-1.aws.neon.tech/flipform_staging?sslmode=require',DIRECT_URL:'postgresql://dummy:dummy@ep-green-glitter-bct9khsa.c-16.us-east-1.aws.neon.tech/flipform_staging?sslmode=require',VERCEL:'1',VERCEL_ENV:'production',VERCEL_URL:'flipform-cessao-staging-abc123-agenciarhodes-2076s-projects.vercel.app',CESSAO_CONFIG_STAGING_ENABLED:'1',CESSAO_CONFIG_STAGING_TENANT_ID:tenant,CESSAO_BINDING_DRAFT_ENABLED:'1'};
 test('draft only enabled on designated staging tenant',()=>{
   assert.equal(bindingDraftAllowed(env,tenant),true);
   assert.equal(bindingDraftAllowed({...env,CESSAO_BINDING_DRAFT_ENABLED:'0'},tenant),false);

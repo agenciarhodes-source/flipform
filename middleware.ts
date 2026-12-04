@@ -1,3 +1,4 @@
+import { dedicatedCessaoHttpAllowed } from '@/lib/cessao-credit/staging-target';
 import { stagingHttpRequestPermitted } from '@/lib/operation-access/staging-perimeter';
 import { operationQaRequestPermitted } from '@/lib/operation-access/qa-read-policy';
 import { NextResponse, NextRequest } from 'next/server';
@@ -32,6 +33,9 @@ async function verifyJWT(token: string): Promise<any | null> {
 
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
+  if (!dedicatedCessaoHttpAllowed(process.env)) {
+    return NextResponse.json({error:'Ambiente de homologação indisponível.',code:'CESSAO_STAGING_TARGET'}, {status:503,headers:{'Cache-Control':'no-store'}});
+  }
   if (!stagingHttpRequestPermitted(process.env, req.method, pathname)) {
     return NextResponse.json({error:'Ambiente em homologação isolada.',code:'OPERATION_HTTP_QUARANTINE'}, {status:403,headers:{'Cache-Control':'no-store'}});
   }
