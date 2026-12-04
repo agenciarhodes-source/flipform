@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { stagingConfigAllowed, parseConfigMutation, connectionWhere, CESSAO_PROVIDER } from '../lib/cessao-credit/config-policy';
-const tenant='12345678-1234-1234-1234-123456789abc';
+const tenant='77d013d1-d7f2-4ee8-b311-d6efed740002';
 const key='fjc_'+'a'.repeat(12)+'_'+'b'.repeat(64);
-const env={VERCEL:'1',VERCEL_ENV:'production',VERCEL_URL:'flipform-staging-abc123-agenciarhodes-2076s-projects.vercel.app',CESSAO_CONFIG_STAGING_ENABLED:'1',CESSAO_CONFIG_STAGING_TENANT_ID:tenant};
+const env={CESSAO_DEDICATED_STAGING:'1',DATABASE_URL:'postgresql://dummy:dummy@ep-green-glitter-bct9khsa-pooler.c-16.us-east-1.aws.neon.tech/flipform_staging?sslmode=require',DIRECT_URL:'postgresql://dummy:dummy@ep-green-glitter-bct9khsa.c-16.us-east-1.aws.neon.tech/flipform_staging?sslmode=require',VERCEL:'1',VERCEL_ENV:'production',VERCEL_URL:'flipform-cessao-staging-abc123-agenciarhodes-2076s-projects.vercel.app',CESSAO_CONFIG_STAGING_ENABLED:'1',CESSAO_CONFIG_STAGING_TENANT_ID:tenant};
 test('credential management requires exact staging deployment and approved tenant',()=>{
   assert.equal(stagingConfigAllowed(env,tenant),true);
   assert.equal(stagingConfigAllowed({...env,VERCEL_URL:'flipform-abc123-agenciarhodes-2076s-projects.vercel.app'},tenant),false);
@@ -17,4 +17,23 @@ test('mutation accepts only key or local removal, never activation, URL, or tena
   for(const input of [{action:'save',key,enabled:true},{action:'save',key,tenantId:tenant},{action:'save',key,url:'https://other.invalid'},{action:'activate'},{action:'save',key:'bad'},null])assert.equal(parseConfigMutation(input),null);
   assert.equal(connectionWhere(tenant).enabled,false);
   assert.equal(connectionWhere(tenant).providerId,CESSAO_PROVIDER);
+});
+
+test('dedicated database and deployment guard deny wrong hosts and missing settings',async()=>{
+  const {dedicatedCessaoHttpAllowed,dedicatedCessaoDatabaseAllowed}=await import('../lib/cessao-credit/staging-target');
+  assert.equal(dedicatedCessaoHttpAllowed(env),true);
+  for(const override of [
+    {DATABASE_URL:undefined},{DIRECT_URL:undefined},{DATABASE_URL:env.DIRECT_URL},{DIRECT_URL:env.DATABASE_URL},
+    {DATABASE_URL:env.DATABASE_URL.replace('ep-green-glitter-bct9khsa','ep-other')},
+    {DIRECT_URL:env.DIRECT_URL.replace('flipform_staging','neondb')},
+    {DIRECT_URL:env.DIRECT_URL.replace('sslmode=require','sslmode=disable')},
+    {DATABASE_URL:env.DATABASE_URL+'&host=other.invalid'},
+    {CESSAO_DEDICATED_STAGING:'0'},{VERCEL_ENV:'preview'},
+    {VERCEL_URL:'flipform-staging-abc123-agenciarhodes-2076s-projects.vercel.app'},
+  ]){
+    assert.equal(stagingConfigAllowed({...env,...override},tenant),false);
+    assert.equal(dedicatedCessaoHttpAllowed({...env,...override}),false);
+  }
+  assert.equal(dedicatedCessaoDatabaseAllowed({...env,DIRECT_URL:env.DIRECT_URL+'&channel_binding=require'}),true);
+  assert.equal(dedicatedCessaoHttpAllowed({VERCEL:'1',VERCEL_ENV:'production',VERCEL_URL:'flipform-staging-abc123-agenciarhodes-2076s-projects.vercel.app'}),true);
 });
