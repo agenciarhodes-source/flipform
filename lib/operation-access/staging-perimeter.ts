@@ -1,3 +1,4 @@
+import { CESSAO_HOSTED_DIAGNOSTIC, hostedDiagnosticAllowed } from '../cessao-credit/hosted-diagnostic-policy';
 import { dedicatedCessaoProject } from '../cessao-credit/staging-target';
 import { stagingConfigAllowed } from '../cessao-credit/config-policy';
 type Env = Readonly<Record<string,string|undefined>>;
@@ -24,6 +25,7 @@ export function stagingOperationReadAllowed(env:Env,tenantId:string):boolean{
 
 /** Entry point for the edge middleware, before auth, host rewrites or route dispatch. */
 export function stagingHttpRequestPermitted(env:Env,method:string,path:string):boolean{
+  if(path===CESSAO_HOSTED_DIAGNOSTIC)return method==='GET'&&hostedDiagnosticAllowed(env);
   if(!stagingHttpQuarantineEnabled(env))return true;
   return stagingOperationReadAllowed(env,env.CESSAO_CONFIG_STAGING_TENANT_ID||'')&&
     method==='GET'&&path===STAGING_OPERATION_READ;
