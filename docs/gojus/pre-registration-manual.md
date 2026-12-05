@@ -29,3 +29,13 @@ O painel exibe Pendência Documental, Documentação Recebida, Documentação Ap
 - Registrar tutorial a partir de texto, prints ou gravação sanitizada fornecidos pelo operador. Não alegar que o tutorial foi lido antes de recebê-lo.
 - Confirmar seletores reais e permissões da conta de serviço, política de duplicidade e limites de execução.
 - Manter gojus_sheet, gojus_robot e gojus_status_lookup desativados até homologação e autorização. Este PR apenas adiciona regras puras e documentação, não implementa o gerador PDF, nem acesso ao GoJus.
+
+## Verificação no portal autenticado em 05/12/2026
+
+- A página inicial autenticada foi /comercial/precadastro. A ação “Pré-cadastrar cliente” é um link para /comercial/precadastro/cadastrar.
+- O formulário usa cliente-nome, cliente-cpf e cliente-observacoes. Há dois campos com ID cliente-telefone. Identificar cada um pelo rótulo e pelo grupo do formulário.
+- O DOM marca cliente-senha-inss como obrigatório. A aceitação de envio sem senha continua pendente. Nenhuma senha pessoal deve ser adicionada à automação para preencher esse campo.
+- O seletor de arquivos admite seleção múltipla. O fluxo solicitado continua usando um único PDF. Limite, validação e confirmação do upload permanecem pendentes.
+- A lista jurídica está em /dashboard/juridico/processos. “Filtrar” abre o campo de busca “Cliente” e a ação “Aplicar”. Digitar um CPF fictício não produziu um retorno inequívoco. Ainda é preciso confirmar a seleção exata do cliente e o vínculo do processo antes de usar o filtro para divulgação.
+- A observação foi somente leitura. O formulário não foi preenchido nem enviado.
+- No filtro do quadro de pré-cadastros, “Clientes” usa o campo de busca pre-registration-nr_cpf. O CPF fictício seguido de Enter limpou o campo sem uma seleção verificável. O filtro só deve ser aplicado pela automação depois de confirmar a seleção correspondente ao CPF solicitado.
