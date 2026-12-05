@@ -14,7 +14,7 @@ function GoJusLogo() {
   </span>;
 }
 type Account={memberId:string;name:string;saved:boolean;status:string;updatedAt:string|null};
-type LoginStatus={probeAvailable?:boolean;available:boolean;testAvailable:boolean;url:string;accounts:Account[];queryAccount?:Omit<Account,'memberId'>};
+type LoginStatus={probeAvailable?:boolean;pilotAvailable?:boolean;available:boolean;testAvailable:boolean;url:string;accounts:Account[];queryAccount?:Omit<Account,'memberId'>};
 export function GoJusIntegrationCard() {
   const [status,setStatus]=useState<LoginStatus|null>(null);
   const [selected,setSelected]=useState('');
@@ -40,6 +40,36 @@ export function GoJusIntegrationCard() {
       }
       toast.success('Conexão entre FlipForm e Flip Browser validada.');
     }catch{toast.error('Não foi possível concluir o teste de conexão.');}
+    finally{setBusy(false);}
+  }
+  async function testAutomatedLogin(){
+    if(busy||!status?.pilotAvailable||!status.queryAccount?.saved)return;
+    if(!window.confirm('Executar um único login de homologação com a conta de consultas cadastrada?'))return;
+    setBusy(true);
+    const changeGate=(action:'arm'|'stop')=>fetch('/api/integrations/gojus/query-run/gate',{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action}),cache:'no-store',
+    });
+    try{
+      const gate=await changeGate('arm');
+      if(!gate.ok||(await gate.json()).ok!==true){
+        toast.error('Piloto indisponível. Confira a autorização e o MFA recente.');
+        return;
+      }
+      try{
+        const response=await fetch('/api/integrations/gojus/query-run',{method:'POST',cache:'no-store'});
+        const result=await response.json();
+        if(response.ok&&result.ok===true&&result.result==='login_ok'&&result.vmStopped===true){
+          toast.success('Login automatizado do GoJus validado. Sessão do worker encerrada.');
+        }else{
+          toast.error('O login automatizado não foi validado.');
+        }
+      }finally{
+        try{
+          const stop=await changeGate('stop');
+          if(!stop.ok||(await stop.json()).gateClosed!==true)throw Error();
+        }catch{toast.error('Não foi possível confirmar o encerramento do piloto.');}
+      }
+    }catch{toast.error('Não foi possível concluir o piloto de login.');}
     finally{setBusy(false);}
   }
   async function verifyVault(){
@@ -78,6 +108,7 @@ export function GoJusIntegrationCard() {
         <p className="text-xs text-muted-foreground">Uma conta para Helena e Camila, restrita ao escritório e destinada a consultas. Use preferencialmente um acesso GoJus dedicado, somente leitura. Execução e consultas reais ainda bloqueadas.</p>
         <div className="flex items-center justify-between gap-3 rounded-md border p-3">
           <div><p className="text-sm font-medium">{status.queryAccount.name}</p><p className="text-xs text-muted-foreground">{status.queryAccount.status==='conflict'?'Revisão necessária':status.queryAccount.saved?'Credencial salva — login não testado':'Sem credenciais'}</p></div>
+          {status.pilotAvailable&&status.queryAccount.saved&&status.queryAccount.status!=='conflict'&&<Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>void testAutomatedLogin()}>Homologar login GoJus</Button>}
           {status.queryAccount.saved&&<Button type="button" size="sm" variant="outline" disabled={busy||!status.available||status.queryAccount.status==='conflict'} onClick={()=>void verifyVault()}>Validar cofre</Button>}
           <Button type="button" size="sm" variant={querySelected?'default':'outline'} disabled={busy} onClick={()=>{clear();setSelected('');setQuerySelected(true);}}>Configurar</Button>
         </div>

@@ -2,6 +2,7 @@ import 'server-only';
 import type {NextRequest} from 'next/server';
 import {getVerifiedSessionFromRequest} from '@/lib/auth';
 import {can} from '@/lib/rbac';
+import {queryPilotIssuerUiHost} from '@/workers/browser/query-pilot-http.mjs';
 import {emptyPilotPost} from '@/workers/browser/pilot-request.mjs';
 import {prepareQueryPilotRun} from './query-login-admission';
 
@@ -11,7 +12,7 @@ export async function prepareVerifiedQueryPilot(req:NextRequest){
   try{
     if(process.env.GOJUS_QUERY_ORCHESTRATION_ENABLED!=='1'||
       req.method!=='POST'||req.nextUrl.protocol!=='https:'||req.nextUrl.search||
-      req.nextUrl.hostname!==process.env.VERCEL_URL||req.headers.get('origin')!==req.nextUrl.origin||
+      !queryPilotIssuerUiHost(process.env,req.nextUrl.hostname)||req.headers.get('origin')!==req.nextUrl.origin||
       !await emptyPilotPost(req))return null;
     const session=await getVerifiedSessionFromRequest(req);
     if(!session||session.role!=='developer'||!can(session.role,'INTEGRATIONS_EDIT')||
