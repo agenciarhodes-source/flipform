@@ -14,7 +14,7 @@ function GoJusLogo() {
   </span>;
 }
 type Account={memberId:string;name:string;saved:boolean;status:string;updatedAt:string|null};
-type LoginStatus={available:boolean;testAvailable:boolean;url:string;accounts:Account[];queryAccount?:Omit<Account,'memberId'>};
+type LoginStatus={probeAvailable?:boolean;available:boolean;testAvailable:boolean;url:string;accounts:Account[];queryAccount?:Omit<Account,'memberId'>};
 export function GoJusIntegrationCard() {
   const [status,setStatus]=useState<LoginStatus|null>(null);
   const [selected,setSelected]=useState('');
@@ -28,6 +28,20 @@ export function GoJusIntegrationCard() {
     fetch('/api/integrations/gojus',{cache:'no-store'}).then(async r=>r.ok?await r.json():null).then(data=>{if(active)setStatus(data);}).catch(()=>{if(active)setStatus(null);});
     return()=>{active=false;};
   },[]);
+  async function verifyBrowserConnection(){
+    if(busy||!status?.probeAvailable)return;
+    setBusy(true);
+    try{
+      const res=await fetch('/api/integrations/gojus/query-oidc-probe',{method:'POST',cache:'no-store'});
+      const data=await res.json();
+      if(!res.ok||data.ok!==true||data.oidcRoundTrip!==true||data.externalLogin!==false||data.vmStarted!==false){
+        toast.error(res.status===429?'Aguarde dois minutos antes de testar novamente.':'A conexão não foi validada. Confira a sessão de Desenvolvedor e o MFA recente.');
+        return;
+      }
+      toast.success('Conexão entre FlipForm e Flip Browser validada.');
+    }catch{toast.error('Não foi possível concluir o teste de conexão.');}
+    finally{setBusy(false);}
+  }
   async function verifyVault(){
     if(busy||!status?.available||!status.queryAccount?.saved||status.queryAccount.status==='conflict')return;
     setBusy(true);
@@ -58,6 +72,7 @@ export function GoJusIntegrationCard() {
     <div className="rounded-xl border bg-card p-5 space-y-4">
       <header className="flex items-center gap-3"><GoJusLogo/><div className="flex-1"><h2 className="font-semibold">Configuração GoJus</h2><p className="text-sm text-muted-foreground">Acesso por navegador · consultas da IA e contas individuais</p></div></header>
       <p className="rounded-md border p-3 text-sm text-muted-foreground">{status?.available?'Cadastre apenas contas expressamente autorizadas para uso pelo robô.':'Configuração bloqueada até a autorização do ambiente. Não informe credenciais.'}</p>
+      {status?.probeAvailable&&<Button type="button" variant="outline" disabled={busy} onClick={()=>void verifyBrowserConnection()}>Testar conexão do Flip Browser</Button>}
       <div className="space-y-2"><Label htmlFor="gojus-login-url">URL de acesso</Label><Input id="gojus-login-url" value={status?.url||''} readOnly autoComplete="off"/></div>
       {status?.queryAccount&&<div className="space-y-2"><h3 className="font-medium">Conta da IA — Consultas globais</h3>
         <p className="text-xs text-muted-foreground">Uma conta para Helena e Camila, restrita ao escritório e destinada a consultas. Use preferencialmente um acesso GoJus dedicado, somente leitura. Execução e consultas reais ainda bloqueadas.</p>

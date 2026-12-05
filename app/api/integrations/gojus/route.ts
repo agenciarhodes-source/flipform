@@ -1,14 +1,21 @@
 import {NextResponse} from 'next/server';
 import {withPermission} from '@/lib/rbac-server';
 import {rateLimit} from '@/lib/rate-limit';
+import {queryProbeConfig} from '@/workers/browser/query-oidc-probe.mjs';
+import {queryOidcProbeAllowed} from '@/lib/gojus/query-oidc-probe-gate';
 import {personalAccountsView,mutatePersonalAccount,personalAccountsAuthorized} from '@/lib/gojus/personal-account-vault';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 export const maxDuration=60;
 const json=(data:object,status=200)=>NextResponse.json(data,{status,headers:{'Cache-Control':'private, no-store'}});
-export const GET=withPermission('INTEGRATIONS_VIEW',async(_req,session)=>{
+export const GET=withPermission('INTEGRATIONS_VIEW',async(req,session)=>{
   if(session.role!=='developer'||!await personalAccountsAuthorized(session))return json({error:'Recurso não disponível.'},403);
-  try{return json(await personalAccountsView(session));}catch{return json({error:'Configuração indisponível.'},503);}
+  try{
+    const view=await personalAccountsView(session);
+    const probe=queryProbeConfig(process.env,'issuer',req.nextUrl.hostname);
+    const probeAvailable=!!probe&&probe.tenantId===session.tenantId&&await queryOidcProbeAllowed(probe.tenantId).catch(()=>false);
+    return json({...view,probeAvailable});
+  }catch{return json({error:'Configuração indisponível.'},503);}
 });
 export const POST=withPermission('INTEGRATIONS_EDIT',async(req,session)=>{
   if(session.role!=='developer'||!await personalAccountsAuthorized(session))return json({error:'Recurso não disponível.'},403);
