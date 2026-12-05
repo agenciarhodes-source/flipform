@@ -22,6 +22,12 @@ export function queryProbeConfig(env,side,hostname,authenticatedIssuer=''){
   if(side==='issuer'&&!uuid.test(tenantId))return null;
   return {issuer,worker,tenantId};
 }
+// The authenticated UI uses the production app domain. Machine callbacks
+// continue to require the immutable deployment host.
+export function queryProbeUiConfig(env,hostname){
+  if(hostname!=='app.flipform.com.br'&&hostname!==env.VERCEL_URL)return null;
+  return queryProbeConfig(env,'issuer',env.VERCEL_URL);
+}
 export function newQueryProbe(config,now=Date.now()){
   return {issuer:config.issuer,worker:config.worker,runId:randomBytes(16).toString('hex'),issuedAtMs:now,expiresAtMs:now+20_000};
 }
