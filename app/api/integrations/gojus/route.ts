@@ -1,6 +1,7 @@
 import {NextResponse} from 'next/server';
 import {withPermission} from '@/lib/rbac-server';
 import {rateLimit} from '@/lib/rate-limit';
+import {queryPilotIssuerUiAllowed} from '@/workers/browser/query-pilot-http.mjs';
 import {queryProbeUiConfig} from '@/workers/browser/query-oidc-probe.mjs';
 import {queryOidcProbeAllowed} from '@/lib/gojus/query-oidc-probe-gate';
 import {personalAccountsView,mutatePersonalAccount,personalAccountsAuthorized} from '@/lib/gojus/personal-account-vault';
@@ -14,7 +15,8 @@ export const GET=withPermission('INTEGRATIONS_VIEW',async(req,session)=>{
     const view=await personalAccountsView(session);
     const probe=queryProbeUiConfig(process.env,req.nextUrl.hostname);
     const probeAvailable=!!probe&&probe.tenantId===session.tenantId&&await queryOidcProbeAllowed(probe.tenantId).catch(()=>false);
-    return json({...view,probeAvailable});
+    const pilotAvailable=queryPilotIssuerUiAllowed(process.env,req.nextUrl.hostname);
+    return json({...view,probeAvailable,pilotAvailable});
   }catch{return json({error:'Configuração indisponível.'},503);}
 });
 export const POST=withPermission('INTEGRATIONS_EDIT',async(req,session)=>{
