@@ -18,6 +18,15 @@ export function queryRuntimePerimeter(env,side,hostname,stop=false){
   const own=side==='issuer'?'flipform':'flip-browser';
   return host(env.VERCEL_URL,own)&&hostname===env.VERCEL_URL;
 }
+// Human actions use the official app domain. Worker traffic and callbacks
+// remain tied to the immutable deployment hostname.
+export function queryPilotIssuerUiHost(env,hostname){
+  return env.VERCEL==='1'&&env.VERCEL_ENV==='production'&&host(env.VERCEL_URL,'flipform')&&
+    (hostname==='app.flipform.com.br'||hostname===env.VERCEL_URL);
+}
+export function queryPilotIssuerUiAllowed(env,hostname){
+  return queryPilotIssuerUiHost(env,hostname)&&queryRuntimePerimeter(env,'issuer',env.VERCEL_URL);
+}
 function key(raw,kind){
   const n=kind==='private'?48:44;
   if(typeof raw!=='string'||raw.length!==Math.ceil(n*4/3)||!/^[A-Za-z0-9_-]+$/.test(raw))throw deny();
