@@ -1,7 +1,7 @@
 import {NextResponse} from 'next/server';
 import {withPermission} from '@/lib/rbac-server';
 import {emptyPilotPost} from '@/workers/browser/pilot-request.mjs';
-import {queryProbeConfig,newQueryProbe,queryProbeOutbound} from '@/workers/browser/query-oidc-probe.mjs';
+import {queryProbeUiConfig,newQueryProbe,queryProbeOutbound} from '@/workers/browser/query-oidc-probe.mjs';
 import {queryOidcHeaders} from '@/workers/browser/query-peer-oidc.mjs';
 import {reserveQueryProbe,queryProbeConsumed} from '@/lib/gojus/query-oidc-probe-admission';
 import {queryOidcProbeAllowed} from '@/lib/gojus/query-oidc-probe-gate';
@@ -13,7 +13,7 @@ const json=(body:object,status=200)=>NextResponse.json(body,{status,headers:{'Ca
 const deny=()=>json({ok:false},404);
 export const POST = withPermission('INTEGRATIONS_EDIT',async(req,session)=>{
   try{
-    const config=queryProbeConfig(process.env,'issuer',req.nextUrl.hostname);
+    const config=queryProbeUiConfig(process.env,req.nextUrl.hostname);
     const now=Math.floor(Date.now()/1000);
     if(!config||req.nextUrl.protocol!=='https:'||req.nextUrl.search||req.headers.get('origin')!==req.nextUrl.origin||
       session.role!=='developer'||session.tenantId!==config.tenantId||!session.userId||typeof session.mfaVerifiedAt!=='number'||

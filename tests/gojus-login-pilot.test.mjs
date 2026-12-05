@@ -292,6 +292,11 @@ test('query OIDC verifies RSA signature and exact team, production project and d
   assert.equal(await verifyQueryReleaseOidc({...args,env:{...probeEnv,GOJUS_QUERY_OIDC_PROBE_ENABLED:'0',GOJUS_QUERY_RELEASE_KEYS_VERIFIED:'1'},token:documentedToken}),true);
   assert.equal(await verifyQueryProbeOidc({...args,env:{...probeEnv,GOJUS_QUERY_VAULT_TRANSPORT_ENABLED:'1'},token:documentedToken}),false);
   const config=queryProbeConfig({...probeEnv,GOJUS_QUERY_PROBE_ISSUER_HOST:undefined},'issuer',probeEnv.VERCEL_URL);
+  const issuerEnv={...probeEnv,GOJUS_QUERY_PROBE_ISSUER_HOST:undefined};
+  assert.deepEqual(queryProbeUiConfig(issuerEnv,'app.flipform.com.br'),config);
+  assert.equal(queryProbeUiConfig(issuerEnv,'app.flipform.com.br.example.org'),null);
+  assert.equal(queryProbeConfig(issuerEnv,'issuer','app.flipform.com.br'),null);
+  assert.equal(queryProbeUiConfig({...issuerEnv,VERCEL_ENV:'preview'},'app.flipform.com.br'),null);
   assert.ok(config);
   const packet=newQueryProbe(config,now);
   const workerEnv={...probeEnv,VERCEL_URL:config.worker,GOJUS_QUERY_PROBE_ISSUER_HOST:undefined,GOJUS_QUERY_PROBE_WORKER_HOST:undefined};
@@ -320,7 +325,7 @@ test('query OIDC verifies RSA signature and exact team, production project and d
 });
 
 
-import {queryProbeConfig,newQueryProbe,queryProbeOutbound,queryProbeWorker,QUERY_PROBE_PATH,QUERY_PROBE_CALLBACK} from '../workers/browser/query-oidc-probe.mjs';
+import {queryProbeConfig,queryProbeUiConfig,newQueryProbe,queryProbeOutbound,queryProbeWorker,QUERY_PROBE_PATH,QUERY_PROBE_CALLBACK} from '../workers/browser/query-oidc-probe.mjs';
 
 
 import {queryRuntimeConfig,runQueryVm,stopQueryVmPass,queryLoginRequestDecision} from '../workers/browser/query-pilot-runtime.mjs';
